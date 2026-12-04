@@ -25,7 +25,8 @@ DISK_BUDGET_GB = float(os.environ.get("VITACAST_DISK_BUDGET_GB", "10"))
 RANDOM_SEED = 42
 
 # Website: Python writes small aggregate JSON files here; Astro reads them at build time.
-# Never write individual-level data here: it ends up public.
+# Everything under web/ ends up PUBLIC. The only row-level export is the curated table in
+# vitacast.dataset (web/public/vitacast/files/participants.parquet).
 WEB_DIR = PROJECT_ROOT / "web"
 WEB_DATA_DIR = WEB_DIR / "src" / "data"
 

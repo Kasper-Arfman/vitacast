@@ -1,0 +1,145 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+
+// Columns of participants.parquet that make sense as pivot dimensions.
+const dims = ["age_group", "sex", "ethnicity", "education", "died", "cause_of_death", "cycle"];
+const measures = [
+  { id: "count", label: "Participants", sql: "count(*)" },
+  { id: "deaths", label: "Deaths", sql: "sum(died::INT)" },
+  { id: "rate", label: "Death rate (%)", sql: "round(100 * avg(died::INT), 1)" },
+  { id: "age", label: "Mean age", sql: "round(avg(age), 1)" },
+  { id: "fu", label: "Mean follow-up (months)", sql: "round(avg(followup_months), 1)" },
+];
+---
+
+<VitacastLayout title="Explore">
+  <p>
+    Query the participant table directly in your browser (DuckDB-WASM). Pick rows, columns and a
+    measure, or edit the SQL yourself. The table is called <code>participants</code>.
+  </p>
+
+  <div class="card">
+    <div class="controls">
+      <label>Rows
+        <select id="rows">
+          {dims.map((d) => <option value={d} selected={d === "age_group"}>{d}</option>)}
+        </select>
+      </label>
+      <label>Columns
+        <select id="cols">
+          <option value="">(none)</option>
+          {dims.map((d) => <option value={d} selected={d === "sex"}>{d}</option>)}
+        </select>
+      </label>
+      <label>Measure
+        <select id="measure">
+          {measures.map((m) => <option value={m.sql}>{m.label}</option>)}
+        </select>
+      </label>
+    </div>
+
+    <textarea id="sql" rows="5" spellcheck="false"></textarea>
+    <div class="actions">
+      <button id="run" disabled>Loading database…</button>
+      <span id="status" class="note"></span>
+    </div>
+    <div id="result" class="result"></div>
+  </div>
+
+  <details class="note">
+    <summary>Columns</summary>
+    <code>cycle, age, age_group, sex, ethnicity, education, income_poverty_ratio, died,
+    followup_months, cause_of_death</code>. Empty cells (NULL) mean missing: e.g. education is
+    only asked of adults 20+, cause of death only exists for those who died.
+  </details>
+</VitacastLayout>
+
+<script>
+  import * as duckdb from "@duckdb/duckdb-wasm";
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const rows = $<HTMLSelectElement>("rows");
+  const cols = $<HTMLSelectElement>("cols");
+  const measure = $<HTMLSelectElement>("measure");
+  const sqlBox = $<HTMLTextAreaElement>("sql");
+  const runBtn = $<HTMLButtonElement>("run");
+  const status = $("status");
+  const result = $("result");
+
+  const label = (c: string) => `coalesce(${c}::VARCHAR, '(missing)')`;
+
+  function buildSql(): string {
+    const r = rows.value, c = cols.value, m = measure.value;
+    if (!c || c === r) {
+      return `SELECT ${label(r)} AS ${r}, ${m} AS value\nFROM participants\nGROUP BY 1\nORDER BY 1`;
+    }
+    return `PIVOT (SELECT *, ${label(r)} AS ${r}_, ${label(c)} AS ${c}_ FROM participants)\n` +
+      `ON ${c}_\nUSING ${m}\nGROUP BY ${r}_\nORDER BY 1`;
+  }
+
+  function render(table: any) {
+    const fields: string[] = table.schema.fields.map((f: any) => f.name);
+    const data = table.toArray();
+    const fmt = (v: unknown) => (v === null || v === undefined ? "" :
+      typeof v === "bigint" ? v.toString() : String(v));
+    result.innerHTML =
+      `<table><thead><tr>${fields.map((f) => `<th>${f.replace(/_$/, "")}</th>`).join("")}</tr></thead>` +
+      `<tbody>${data.map((row: any) =>
+        `<tr>${fields.map((f) => `<td>${fmt(row[f])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  }
+
+  async function init() {
+    const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+    const workerUrl = URL.createObjectURL(
+      new Blob([`importScripts("${bundle.mainWorker}");`], { type: "text/javascript" }));
+    const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
+    await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+    URL.revokeObjectURL(workerUrl);
+
+    const url = new URL("/vitacast/files/participants.parquet", location.href).href;
+    await db.registerFileURL("participants.parquet", url, duckdb.DuckDBDataProtocol.HTTP, false);
+    const conn = await db.connect();
+    await conn.query("CREATE TABLE participants AS SELECT * FROM 'participants.parquet'");
+    const n = (await conn.query("SELECT count(*) AS n FROM participants")).toArray()[0].n;
+
+    async function run() {
+      const t0 = performance.now();
+      try {
+        render(await conn.query(sqlBox.value));
+        status.textContent = `${n} participants · query took ${(performance.now() - t0).toFixed(0)} ms`;
+      } catch (e) {
+        result.innerHTML = "";
+        status.textContent = `Error: ${(e as Error).message}`;
+      }
+    }
+
+    const rebuild = () => { sqlBox.value = buildSql(); run(); };
+    [rows, cols, measure].forEach((el) => el.addEventListener("change", rebuild));
+    runBtn.addEventListener("click", run);
+    sqlBox.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run();
+    });
+    runBtn.disabled = false;
+    runBtn.textContent = "Run (Ctrl+Enter)";
+    rebuild();
+  }
+
+  init().catch((e) => { status.textContent = `Failed to load database: ${e.message}`; });
+</script>
+
+<style>
+  .controls { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+  .controls label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.9em; color: #13294d; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 150px; }
+  textarea {
+    width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.9em; padding: 8px; border: 1px solid #ccc; border-radius: 6px;
+  }
+  .actions { display: flex; gap: 12px; align-items: center; margin: 8px 0 16px; }
+  .result { overflow-x: auto; }
+  .result :global(table) { border-collapse: collapse; font-size: 0.9em; }
+  .result :global(th), .result :global(td) { padding: 4px 12px; border-bottom: 1px solid #eee; text-align: right; }
+  .result :global(th) { background: #13294d; color: #fff; }
+  .result :global(td:first-child), .result :global(th:first-child) { text-align: left; font-weight: 600; }
+  .result :global(tbody tr:hover) { background: #eef1f6; }
+</style>

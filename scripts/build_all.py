@@ -15,12 +15,14 @@ import time
 
 import explore_demographics  # scripts/ is on sys.path when this file is run directly
 import explore_mortality
+import export_participants
 
 from vitacast import config
 
 STEPS = [
     ("1a  demographics", explore_demographics.main),
     ("1b  mortality", explore_mortality.main),
+    ("--  explore table", export_participants.main),
 ]
 
 

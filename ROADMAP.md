@@ -42,6 +42,7 @@ Original draft: [TODO.md](TODO.md).
 ## Decisions log
 - Storage: local Parquet + DuckDB in `data/` (git-ignored); budget 10 GB; skip NHANES minute-level accelerometer data.
 - Problem framing: survival analysis (censored data), output a full survival distribution.
-- Website: Astro app in `web/` (pages under `/vitacast/`), later merged into kasperarfman.com (`astro-website` repo). Python writes only aggregate JSON to `web/src/data/`; every step adds a visual. `scripts/build_all.py` refreshes everything.
+- Website: Astro app in `web/` (pages under `/vitacast/`), later merged into kasperarfman.com (`astro-website` repo). Python writes aggregate JSON to `web/src/data/`; every step adds a visual.
+- Explore tab: row-level participant table published as Parquet (`web/public/vitacast/files/`), queried in-browser with DuckDB-WASM (pivot UI + editable SQL). Chosen deliberately (user decision). Only curated columns from `vitacast.dataset`: no SEQN, no survey design variables. `scripts/build_all.py` refreshes everything.
 - No Jupyter notebooks: plain Python code only (library in `src/vitacast/`, runnable entry points in `scripts/`).
 - Data sources: NHANES first; UK Biobank / Lifelines excluded (paid/application).
