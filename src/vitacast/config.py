@@ -1,0 +1,50 @@
+"""Central project settings.
+
+Override any setting with an environment variable, e.g.
+    $env:VITACAST_DATA_DIR = "E:/vitacast-data"   (to move data to an external drive)
+    $env:VITACAST_TEST_MODE = "0"                 (to use the full dataset)
+"""
+
+import os
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Where all data lives. Change this single path to move data elsewhere.
+DATA_DIR = Path(os.environ.get("VITACAST_DATA_DIR", PROJECT_ROOT / "data"))
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+
+# Test mode: work with small subsets so iterations are fast.
+TEST_MODE = os.environ.get("VITACAST_TEST_MODE", "1") == "1"
+TEST_SAMPLE_SIZE = 2_000  # max rows used when TEST_MODE is on
+
+# Disk budget for DATA_DIR, in GB. We warn when exceeding it.
+DISK_BUDGET_GB = float(os.environ.get("VITACAST_DISK_BUDGET_GB", "10"))
+
+RANDOM_SEED = 42
+
+
+def data_dir_size_gb() -> float:
+    """Total size of all files under DATA_DIR, in GB."""
+    total = sum(f.stat().st_size for f in DATA_DIR.rglob("*") if f.is_file())
+    return total / 1e9
+
+
+def check_disk_budget() -> float:
+    """Print current data usage and warn if over budget. Returns size in GB."""
+    size = data_dir_size_gb()
+    status = "OK" if size <= DISK_BUDGET_GB else "WARNING: OVER BUDGET"
+    print(f"[vitacast] data dir {DATA_DIR}: {size:.3f} / {DISK_BUDGET_GB:.0f} GB ({status})")
+    return size
+
+
+def summary() -> None:
+    print(f"PROJECT_ROOT : {PROJECT_ROOT}")
+    print(f"DATA_DIR     : {DATA_DIR}")
+    print(f"TEST_MODE    : {TEST_MODE} (sample size {TEST_SAMPLE_SIZE})")
+    check_disk_budget()
+
+
+if __name__ == "__main__":
+    summary()
