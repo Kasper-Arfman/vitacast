@@ -2,6 +2,7 @@
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import BarChart from "../../components/BarChart.astro";
 import demo from "../../data/demographics.json";
+import mort from "../../data/mortality.json";
 ---
 
 <VitacastLayout title="Data">
@@ -21,6 +22,39 @@ import demo from "../../data/demographics.json";
 
   <div class="card">
     <BarChart data={demo.sex} title="Participants by sex" height={200} />
+  </div>
+
+  <h2>
+    Mortality follow-up
+    {mort.meta.test_mode && <span class="badge">test mode: sample</span>}
+  </h2>
+  <p>
+    {mort.source}. Of <strong>{mort.n_adults.toLocaleString("en")}</strong> adults,
+    <strong>{mort.n_deaths}</strong> died during follow-up
+    (median follow-up {mort.followup_years_median} years). Children are not linked.
+  </p>
+
+  <div class="card">
+    <BarChart
+      data={mort.deaths_by_age.map((d) => ({ label: d.label, count: d.pct }))}
+      title="Share who died during follow-up, by age at exam"
+      suffix="%"
+    />
+    <p class="note">
+      Group sizes: {mort.deaths_by_age.map((d) => `${d.label}: ${d.n}`).join(" · ")}
+    </p>
+  </div>
+
+  <div class="card">
+    <BarChart data={mort.followup_years} title="Follow-up time (years)" height={200} />
+    <p class="note">
+      Most people are still alive at the end of follow-up: their time is "censored". Survival
+      models use this partial information instead of throwing it away.
+    </p>
+  </div>
+
+  <div class="card">
+    <BarChart data={mort.causes} title="Leading causes of death" height={200} />
   </div>
 
   <p class="note">Generated {demo.meta.generated_at}</p>

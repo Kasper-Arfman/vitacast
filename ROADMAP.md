@@ -8,9 +8,11 @@ Original draft: [TODO.md](TODO.md).
 - [x] config with TEST_MODE, data dir setting, 10 GB disk-budget check
 
 ## Phase 1 — NHANES, one cycle
-- [ ] Download one NHANES cycle (demographics + a few questionnaires/exams)
-- [ ] Download matching Linked Mortality File
-- [ ] Merge, explore with a script (deaths, follow-up time, missingness)
+- [x] Download one NHANES cycle (2017-2018 demographics)
+- [x] Download matching Linked Mortality File, merge, explore (deaths, follow-up, causes)
+- [x] Website: Data tab with demographics + mortality charts
+- [ ] Add an older cycle with long follow-up (e.g. 1999-2000, ~20 years)
+- [ ] Add a few features (questionnaires/exams) + missingness overview
 
 ## Phase 2 — Baseline survival model
 - [ ] Cox model on ~5 features

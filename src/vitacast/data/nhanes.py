@@ -51,13 +51,18 @@ def download(component: str, cycle: str, force: bool = False) -> Path:
 
 
 def load(component: str, cycle: str) -> pd.DataFrame:
-    """Load an NHANES file as a DataFrame (downloading it if needed).
-
-    In TEST_MODE, returns a reproducible random sample of rows.
-    """
+    """Load a full NHANES file as a DataFrame (downloading it if needed)."""
     df = pd.read_sas(download(component, cycle), format="xport")
     if "SEQN" in df.columns:
         df["SEQN"] = df["SEQN"].astype("int64")  # participant ID
+    return df
+
+
+def test_sample(df: pd.DataFrame) -> pd.DataFrame:
+    """In TEST_MODE, return a reproducible random sample of rows; else df unchanged.
+
+    Apply this after joining and filtering, so the sample is of usable rows.
+    """
     if config.TEST_MODE and len(df) > config.TEST_SAMPLE_SIZE:
-        df = df.sample(config.TEST_SAMPLE_SIZE, random_state=config.RANDOM_SEED)
+        return df.sample(config.TEST_SAMPLE_SIZE, random_state=config.RANDOM_SEED)
     return df

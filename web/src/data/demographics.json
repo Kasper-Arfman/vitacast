@@ -1,54 +1,54 @@
 {
   "meta": {
-    "generated_at": "2026-12-04T12:15:11+00:00",
+    "generated_at": "2026-12-04T14:37:54+00:00",
     "test_mode": true
   },
   "source": "NHANES 2017-2018 demographics (DEMO_J)",
-  "n_participants": 2000,
+  "n_participants": 9254,
   "n_columns": 46,
-  "age_median": 32.0,
+  "age_median": 31.0,
   "age_groups": [
     {
       "label": "0-17",
-      "count": 747
+      "count": 3398
     },
     {
       "label": "18-29",
-      "count": 215
+      "count": 1115
     },
     {
       "label": "30-39",
-      "count": 193
+      "count": 859
     },
     {
       "label": "40-49",
-      "count": 199
+      "count": 813
     },
     {
       "label": "50-59",
-      "count": 198
+      "count": 919
     },
     {
       "label": "60-69",
-      "count": 237
+      "count": 1104
     },
     {
       "label": "70-79",
-      "count": 121
+      "count": 619
     },
     {
       "label": "80+",
-      "count": 90
+      "count": 427
     }
   ],
   "sex": [
     {
       "label": "female",
-      "count": 1030
+      "count": 4697
     },
     {
       "label": "male",
-      "count": 970
+      "count": 4557
     }
   ]
 }

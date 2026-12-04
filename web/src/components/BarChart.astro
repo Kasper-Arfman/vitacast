@@ -4,8 +4,9 @@ interface Props {
   data: { label: string; count: number }[];
   title?: string;
   height?: number;
+  suffix?: string; // appended to value labels, e.g. "%"
 }
-const { data, title, height = 260 } = Astro.props;
+const { data, title, height = 260, suffix = "" } = Astro.props;
 
 const width = 640;
 const m = { top: 20, right: 10, bottom: 30, left: 44 };
@@ -36,9 +37,9 @@ const y = (v: number) => innerH - (v / top) * innerH;
       {data.map((d, i) => (
         <g>
           <rect x={i * band + (band - barW) / 2} y={y(d.count)} width={barW} height={innerH - y(d.count)} rx="3">
-            <title>{d.label}: {d.count}</title>
+            <title>{d.label}: {d.count}{suffix}</title>
           </rect>
-          <text x={i * band + band / 2} y={y(d.count) - 5} class="value" text-anchor="middle">{d.count}</text>
+          <text x={i * band + band / 2} y={y(d.count) - 5} class="value" text-anchor="middle">{d.count}{suffix}</text>
           <text x={i * band + band / 2} y={innerH + 18} class="tick" text-anchor="middle">{d.label}</text>
         </g>
       ))}

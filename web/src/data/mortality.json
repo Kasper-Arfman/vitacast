@@ -1,0 +1,86 @@
+{
+  "meta": {
+    "generated_at": "2026-12-04T14:37:54+00:00",
+    "test_mode": true
+  },
+  "source": "NHANES 2017-2018 + NCHS Linked Mortality File (follow-up to 2019)",
+  "n_adults": 2000,
+  "n_deaths": 52,
+  "followup_years_median": 2.0,
+  "deaths_by_age": [
+    {
+      "label": "18-29",
+      "count": 1,
+      "n": 391,
+      "pct": 0.3
+    },
+    {
+      "label": "30-39",
+      "count": 0,
+      "n": 297,
+      "pct": 0.0
+    },
+    {
+      "label": "40-49",
+      "count": 2,
+      "n": 267,
+      "pct": 0.7
+    },
+    {
+      "label": "50-59",
+      "count": 3,
+      "n": 309,
+      "pct": 1.0
+    },
+    {
+      "label": "60-69",
+      "count": 11,
+      "n": 380,
+      "pct": 2.9
+    },
+    {
+      "label": "70-79",
+      "count": 10,
+      "n": 218,
+      "pct": 4.6
+    },
+    {
+      "label": "80+",
+      "count": 25,
+      "n": 138,
+      "pct": 18.1
+    }
+  ],
+  "followup_years": [
+    {
+      "label": "0-1",
+      "count": 30
+    },
+    {
+      "label": "1-2",
+      "count": 938
+    },
+    {
+      "label": "2-3",
+      "count": 1000
+    },
+    {
+      "label": "3-4",
+      "count": 32
+    }
+  ],
+  "causes": [
+    {
+      "label": "Other",
+      "count": 21
+    },
+    {
+      "label": "Heart disease",
+      "count": 18
+    },
+    {
+      "label": "Cancer",
+      "count": 13
+    }
+  ]
+}
