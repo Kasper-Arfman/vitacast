@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-04T16:41:30+00:00",
+    "generated_at": "2026-12-04T16:59:19+00:00",
     "test_mode": true
   },
   "calibration_years": [
@@ -289,133 +289,133 @@
     },
     {
       "name": "Neural network",
-      "integrated_brier": 0.0634,
+      "integrated_brier": 0.0638,
       "brier": [
         0.0094,
-        0.0185,
-        0.0259,
-        0.0362,
-        0.044,
-        0.0522,
-        0.0597,
-        0.0684,
-        0.0762,
-        0.0802,
-        0.0903,
-        0.0951,
-        0.0955,
-        0.098,
-        0.1009
+        0.0186,
+        0.0261,
+        0.0364,
+        0.0443,
+        0.0525,
+        0.0596,
+        0.0686,
+        0.0768,
+        0.0807,
+        0.0908,
+        0.0959,
+        0.0963,
+        0.0991,
+        0.1019
       ],
       "calibration": {
         "5": [
           {
-            "predicted": 0.0018,
+            "predicted": 0.0027,
             "observed": 0.0,
             "n": 165
           },
           {
-            "predicted": 0.0031,
+            "predicted": 0.0045,
             "observed": 0.0,
             "n": 165
           },
           {
-            "predicted": 0.0047,
+            "predicted": 0.0061,
             "observed": 0.0,
             "n": 164
           },
           {
-            "predicted": 0.0078,
+            "predicted": 0.0082,
             "observed": 0.0185,
             "n": 165
           },
           {
-            "predicted": 0.0126,
-            "observed": 0.0062,
+            "predicted": 0.0119,
+            "observed": 0.0061,
             "n": 165
           },
           {
-            "predicted": 0.0209,
-            "observed": 0.0212,
+            "predicted": 0.0187,
+            "observed": 0.0297,
             "n": 164
           },
           {
-            "predicted": 0.037,
-            "observed": 0.0501,
+            "predicted": 0.0327,
+            "observed": 0.0282,
             "n": 165
           },
           {
-            "predicted": 0.0642,
-            "observed": 0.0998,
+            "predicted": 0.0625,
+            "observed": 0.0869,
             "n": 164
           },
           {
-            "predicted": 0.1075,
-            "observed": 0.0803,
+            "predicted": 0.1081,
+            "observed": 0.1076,
             "n": 165
           },
           {
-            "predicted": 0.234,
-            "observed": 0.2313,
+            "predicted": 0.2385,
+            "observed": 0.2212,
             "n": 165
           }
         ],
         "10": [
           {
-            "predicted": 0.0046,
-            "observed": 0.0208,
+            "predicted": 0.0063,
+            "observed": 0.0222,
             "n": 165
           },
           {
-            "predicted": 0.0078,
+            "predicted": 0.0104,
             "observed": 0.0,
             "n": 165
           },
           {
-            "predicted": 0.012,
-            "observed": 0.0122,
+            "predicted": 0.0141,
+            "observed": 0.0,
             "n": 164
           },
           {
-            "predicted": 0.0195,
-            "observed": 0.0188,
+            "predicted": 0.0192,
+            "observed": 0.0312,
             "n": 165
           },
           {
-            "predicted": 0.0318,
+            "predicted": 0.0287,
             "observed": 0.0062,
             "n": 165
           },
           {
-            "predicted": 0.0524,
-            "observed": 0.052,
+            "predicted": 0.0462,
+            "observed": 0.0361,
             "n": 164
           },
           {
-            "predicted": 0.0918,
-            "observed": 0.1654,
+            "predicted": 0.0816,
+            "observed": 0.1594,
             "n": 165
           },
           {
-            "predicted": 0.1564,
-            "observed": 0.1835,
+            "predicted": 0.1516,
+            "observed": 0.1935,
             "n": 164
           },
           {
-            "predicted": 0.2532,
-            "observed": 0.2171,
+            "predicted": 0.2524,
+            "observed": 0.2085,
             "n": 165
           },
           {
-            "predicted": 0.4896,
-            "observed": 0.5052,
+            "predicted": 0.4926,
+            "observed": 0.5151,
             "n": 165
           }
         ]
       },
       "calibration_error": {
-        "5": 0.0106,
-        "10": 0.0203
+        "5": 0.0087,
+        "10": 0.0271
       }
     }
   ],

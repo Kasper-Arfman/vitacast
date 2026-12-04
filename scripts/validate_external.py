@@ -1,20 +1,22 @@
 """Step 4b: external validation of the NHANES-trained network against UN life tables (USA).
 
-The network never saw UN data, so this is a genuine out-of-sample check (see CONCERNS.md):
-with only age (and sex) known, it should reproduce US death rates, and not those of e.g. Uganda.
+The network is trained on NHANES plus UN US life tables up to lifetables.TRAIN_YEARS[1].
+Years after that are a genuine forecast test; earlier years only show how well it fits its own
+training data (in-sample). With only age and sex known it should reproduce US death rates,
+and not those of e.g. Uganda (see CONCERNS.md).
 
 Run:  .venv\\Scripts\\python scripts\\validate_external.py
 """
 
 import numpy as np
 
-from vitacast import external, model
+from vitacast import external, lifetables, model
 from vitacast.data import wpp
 from vitacast.export import write_json
 
 from train_neural import fit_models
 
-YEARS = [2000, 2010, 2019]           # within the NHANES follow-up (1999-2019)
+YEARS = [2000, 2010, 2019, 2023]     # 2019, 2023: after the life-table training years (forecast)
 EX_AGES = [20, 40, 65, 80]           # remaining life expectancy compared at these ages
 COMPARE_AGES = range(20, 96)         # ages with NHANES data (with margin) for the closest-country ranking
 SEXES = {"Female": 0, "Male": 1}
@@ -53,6 +55,7 @@ def main() -> None:
 
             results.append({
                 "year": year, "sex": sex,
+                "in_training": bool(year <= lifetables.TRAIN_YEARS[1]),
                 "qx_model": [round(float(v), 6) for v in q_model],
                 "qx_nhanes": [round(float(v), 6) for v in q_nhanes],
                 "qx_un": [None if np.isnan(v) else round(float(v), 6) for v in q_un],
@@ -66,6 +69,7 @@ def main() -> None:
         "years": YEARS, "ex_ages": EX_AGES,
         "compare_ages": [COMPARE_AGES.start, COMPARE_AGES.stop - 1],
         "n_countries": int(countries["location"].nunique()),
+        "life_table_train_years": list(lifetables.TRAIN_YEARS),
         "age_min": model.AGE_MIN, "age_max": model.AGE_MAX,
         "data_age_min": first, "data_age_max": last,
         "results": results,

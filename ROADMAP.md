@@ -34,7 +34,9 @@ Original draft: [TODO.md](TODO.md).
 - [x] Explore: second table `life_expectancy` (553 locations), location filter
 - [x] External check (see CONCERNS.md): NHANES-only network vs UN US period life tables 2000/2010/2019 + closest-country ranking. Finding: US-like (rank 2-25 of 237), good in 2010, but no time trend learned (too optimistic 2000, pessimistic 2019)
 - [ ] Survey weights (NHANES over-samples groups): use in training + population averaging, re-run external check
-- [ ] Train the network on life tables + NHANES together (life-table cells = deaths/exposure; needs missing-input handling for income; choose weighting)
+- [x] Train the network on NHANES + UN US life tables 1950-2015 (cells: BCE vs qx; all cells weigh 1x NHANES person-years; `income_known` input). 2016-2023 held out as forecast test. In life-table mode the network matches UN e40 within ~0.5y incl. 2023 forecast (men -0.8y); NHANES-like people live ~0.5-1y longer (non-institutionalized sample)
+- [ ] Decide what "not provided" means on Predict: average over NHANES participants (now) vs general US population (income_known = 0)
+- [ ] Other countries: region as input
 
 ## Phase 5 — Stronger models
 - [ ] Gradient-boosted / neural survival models vs. baseline

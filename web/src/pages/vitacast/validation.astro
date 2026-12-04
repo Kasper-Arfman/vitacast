@@ -98,9 +98,11 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
 
   <h2>External check: does it reproduce official US death rates?</h2>
   <p>
-    The models above are trained on NHANES alone. The UN's official life tables for the United
-    States are an independent yardstick: with only age and sex known, the network should reproduce
-    US death rates, and not those of, say, Uganda. Official tables are <em>period</em> tables (all
+    The network is trained on NHANES plus the UN's official US life tables for
+    {ext.life_table_train_years[0]}–{ext.life_table_train_years[1]}. Later years are a genuine
+    <b>forecast test</b>; earlier years only show how well it fits data it was trained on. Here the
+    network describes NHANES-like people (averaged over the participants), and should come close to
+    US death rates, not those of, say, Uganda. Official tables are <em>period</em> tables (all
     ages in one calendar year), so we ask the network the same: for year Y, the risk at age a for
     someone born in Y − a, averaged over the training participants of that sex.
   </p>
@@ -122,7 +124,7 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
 
   <table class="summary">
     <thead>
-      <tr><th>Year</th><th>Sex</th>
+      <tr><th>Year</th><th>Sex</th><th>UN data</th>
         {ext.ex_ages.map((a) => <th>Remaining years at {a}<br /><span class="sub">model / UN</span></th>)}
         <th>US rank among {ext.n_countries} countries</th></tr>
     </thead>
@@ -130,6 +132,7 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
       {ext.results.map((r) => (
         <tr>
           <td>{r.year}</td><td>{r.sex}</td>
+          <td>{r.in_training ? "in training" : <b>forecast</b>}</td>
           {ext.ex_ages.map((a) => {
             const e = r.remaining_life_expectancy[String(a) as keyof typeof r.remaining_life_expectancy];
             const diff = e.model - e.un;
@@ -149,11 +152,12 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
   <p>
     <b>What this shows.</b> The model clearly describes a US-like population: the US is among the
     closest countries, and its neighbours are other high- and upper-middle-income countries, never
-    e.g. Uganda. It matches 2010 well, but it is too optimistic for 2000 and slightly pessimistic for
-    2019: officially, US life expectancy rose over these years, while the model is nearly flat. With
-    only two survey cycles it has not yet learned how mortality changes over time. Possible further
-    causes: NHANES is not a simple random sample of the US (it deliberately over-samples some
-    groups), and the survey weights that correct for this are not used yet.
+    e.g. Uganda. Thanks to the life tables it now learns that mortality falls over time. The
+    remaining gap, mostly at older ages, is about <em>who</em> is described: NHANES only surveys
+    people living at home (no nursing homes or hospitals), and over-samples some groups (survey
+    weights not used yet), so NHANES-like people live a bit longer than the average American. When
+    asked for the general population (income unknown, as in the life tables), the network matches
+    the UN figures closely, including the forecast years.
   </p>
   <details class="note">
     <summary>Closest countries per year and sex</summary>

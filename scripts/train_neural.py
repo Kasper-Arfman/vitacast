@@ -8,10 +8,12 @@ import time
 import numpy as np
 import pandas as pd
 
-from vitacast import config, dataset, model, neural
+from vitacast import config, dataset, lifetables, model, neural
 from vitacast.export import write_json
 
 CURRENT_YEAR = 2026
+LIFE_TABLE_COUNTRY = "USA"  # official life tables used in training (UN WPP), years lifetables.TRAIN_YEARS
+CELLS_WEIGHT = 1.0          # all life-table cells together weigh this x all NHANES person-years
 EXAMPLES = [{"age": a, "sex": s} for a in (20, 40, 60, 80) for s in ("Female", "Male")]
 
 
@@ -25,14 +27,18 @@ def fit_models():
     feats = list(model.FEATURES)
     print(f"TEST_MODE={config.TEST_MODE}  device={neural.DEVICE}  train {len(train):,}  test {len(test):,}")
 
+    cells = lifetables.cells(LIFE_TABLE_COUNTRY, float(train["income_poverty_ratio"].mean()))
+    print(f"life-table cells: {len(cells):,} ({LIFE_TABLE_COUNTRY}, years "
+          f"{lifetables.TRAIN_YEARS[0]}-{lifetables.TRAIN_YEARS[1]}, weight {CELLS_WEIGHT})")
+
     t0 = time.perf_counter()
-    nn_model = neural.NeuralSurvival(feats).fit(train)
+    nn_model = neural.NeuralSurvival(feats).fit(train, cells, CELLS_WEIGHT)
     print(f"neural: {nn_model.epochs_run} epochs in {time.perf_counter() - t0:.1f}s, "
           f"best validation cross-entropy {nn_model.best_val:.4f}")
 
     models = {
         "Life table (age only)": model.LifeTable().fit(train),
-        "Cox": model.Cox().fit(train, feats),
+        "Cox": model.Cox().fit(train, model.COX_FEATURES),
         "Neural network": nn_model,
     }
     return train, test, models, nn_model
@@ -56,7 +62,8 @@ def main() -> None:
     examples = []
     for e in EXAMPLES:
         person = pd.DataFrame([{"birth_decade": (CURRENT_YEAR - e["age"]) / 10,
-                                "male": int(e["sex"] == "Male"), "income_poverty_ratio": ipr}])
+                                "male": int(e["sex"] == "Male"), "income_poverty_ratio": ipr,
+                                "income_known": 1}])
         entry = {"age": e["age"], "sex": e["sex"], "label": f"{e['sex']}, {e['age']}",
                  "born": CURRENT_YEAR - e["age"]}
         for name in ("Neural network", "Cox"):
@@ -80,6 +87,9 @@ def main() -> None:
                         f"-> {model.N_BINS} hazards (one per year of age {model.AGE_MIN}-{model.AGE_MAX - 1})",
         "device": neural.DEVICE,
         "epochs": nn_model.epochs_run,
+        "training_data": {"nhanes_people": int(len(train)), "life_table_cells": int(nn_model.n_cells),
+                          "life_table_country": LIFE_TABLE_COUNTRY,
+                          "life_table_years": list(lifetables.TRAIN_YEARS), "cells_weight": CELLS_WEIGHT},
         "results": {k: {m: round(v, 4) for m, v in r.items()} for k, r in results.items()},
         "current_year": CURRENT_YEAR,
         "income_ratio": round(ipr, 2),

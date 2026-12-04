@@ -68,11 +68,13 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
     guessed. The dashed line is a plain life table (age only) as a cross-check.
   </p>
   <p class="note">
-    <b>Limits.</b> Deaths in the data run from 1999 to 2019, so the model has seen little of how
-    generations differ; it is not told that younger generations live longer, it must learn that from
-    data. The data covers ages {p.data_age_min} to {p.data_age_max}: outside that range (shaded) the
-    curve is extrapolated. Below {p.data_age_min} this is a rough guess that does not know infant
-    mortality is higher than at age 10. Statistical estimate, not medical advice.
+    <b>Limits.</b> The model is not told that younger generations live longer: it learns how
+    mortality changed from the UN's US life tables ({p.life_table_years[0]}–{p.life_table_years[1]})
+    and extends that trend. Averages are over NHANES participants, who live at home (no nursing
+    homes), so they live slightly longer than the average American. Children are covered by the
+    life tables only (NHANES mortality data starts at 18). Beyond age {p.data_age_max} there is no
+    data at all: that part of the curve (shaded) is extrapolated. Statistical estimate, not medical
+    advice.
   </p>
 </VitacastLayout>
 

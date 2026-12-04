@@ -11,7 +11,7 @@ def main() -> None:
     df = dataset.load()
     X = model.prepare(df)
     train, test = model.split(X)
-    feats = list(model.FEATURES)
+    feats = model.COX_FEATURES
     print(f"TEST_MODE={config.TEST_MODE}  participants: {len(df):,}  usable: {len(X):,} "
           f"(dropped: {int(df['age_topcoded'].sum())} top-coded age, "
           f"{len(df) - int(df['age_topcoded'].sum()) - len(X)} missing features)")

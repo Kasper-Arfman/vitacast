@@ -18,7 +18,7 @@ import torch
 from torch import nn
 
 from vitacast import config
-from vitacast.model import AGES, N_BINS, gompertz_fit, to_bins
+from vitacast.model import AGES, ENTRY, EXIT, N_BINS, gompertz_fit, to_bins
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -72,6 +72,11 @@ class HazardNet(nn.Module):
         ages = (AGES - 60.0) / 20.0  # scaled age input
         self.register_buffer("ages", torch.as_tensor(ages, dtype=torch.float32))
 
+    def at_age(self, x: torch.Tensor, age_idx: torch.Tensor) -> torch.Tensor:
+        """Hazard for each row at one age bin per row (cheap: for life-table cells)."""
+        xa = torch.cat([x, self.ages[age_idx][:, None]], dim=1)
+        return torch.sigmoid(self.base[age_idx] + self.mlp(xa).squeeze(-1))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         n, k = x.shape[0], self.ages.shape[0]
         xa = torch.cat([x[:, None, :].expand(n, k, x.shape[1]),
@@ -91,16 +96,45 @@ class NeuralSurvival:
         x = (df[self.features].to_numpy(dtype=np.float32) - self.mean) / self.std
         return torch.as_tensor(x, dtype=torch.float32, device=DEVICE)
 
-    def fit(self, train: pd.DataFrame, val_frac: float = 0.15):
+    def fit(self, train: pd.DataFrame, cells: pd.DataFrame | None = None, cells_weight: float = 1.0,
+            val_frac: float = 0.15):
+        """Train on NHANES people (`train`) and optionally on life-table cells (see lifetables.py).
+
+        All cells together weigh `cells_weight` x the NHANES training person-years.
+        Early stopping watches the held-out part of both.
+        """
         torch.manual_seed(config.RANDOM_SEED)
         rng = np.random.default_rng(config.RANDOM_SEED)
         is_val = rng.random(len(train)) < val_frac  # held out from training, used for early stopping
         tr, va = train[~is_val], train[is_val]
-        self.mean = tr[self.features].to_numpy(dtype=np.float32).mean(0)
-        self.std = tr[self.features].to_numpy(dtype=np.float32).std(0) + 1e-6
+        both = tr[self.features] if cells is None else pd.concat([tr[self.features], cells[self.features]])
+        self.mean = both.to_numpy(dtype=np.float32).mean(0)
+        self.std = both.to_numpy(dtype=np.float32).std(0) + 1e-6
 
         Xtr, Btr = self._x(tr), _bin_tensors(tr)
         Xva, Bva = self._x(va), _bin_tensors(va)
+
+        # Life-table cells: binary cross-entropy against qx, with one common weight per cell.
+        self.n_cells = 0 if cells is None else len(cells)
+        if cells is not None:
+            c_val = rng.random(len(cells)) < val_frac
+            t = lambda a, dt: torch.as_tensor(a, dtype=dt, device=DEVICE)
+            C = {}
+            for split, people, m in (("tr", tr, ~c_val), ("va", va, c_val)):
+                # NHANES loss is a mean per person, so the cell sum is divided by the same number
+                # of people. Per split, all cells together weigh cells_weight x its person-years.
+                person_years = float((people[EXIT] - people[ENTRY]).sum())
+                w = cells_weight * person_years / max(m.sum(), 1) / len(people)
+                C[split] = (self._x(cells[m]), t(cells.loc[m, "age_idx"].to_numpy(), torch.long),
+                            t(cells.loc[m, "qx"].to_numpy(), torch.float32), w)
+
+            def cell_loss(split: str) -> torch.Tensor:
+                x, idx, q, w = C[split]
+                h = self.net.at_age(x, idx).clamp(1e-7, 1 - 1e-7)
+                bce = -(q * torch.log(h) + (1 - q) * torch.log(1 - h))
+                return w * bce.sum()
+        else:
+            cell_loss = lambda split: torch.zeros((), device=DEVICE)
         h0 = gompertz_fit(tr)  # start from a Gompertz curve, learn deviations
         self.net = HazardNet(len(self.features), np.log(h0 / (1 - h0)), self.hidden).to(DEVICE)
         opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)
@@ -109,13 +143,13 @@ class NeuralSurvival:
         for epoch in range(self.max_epochs):
             self.net.train()
             opt.zero_grad()
-            loss = cross_entropy(self.net(Xtr), *Btr)  # full batch: data is small
+            loss = cross_entropy(self.net(Xtr), *Btr) + cell_loss("tr")  # full batch: data is small
             loss.backward()
             opt.step()
 
             self.net.eval()
             with torch.no_grad():
-                val = cross_entropy(self.net(Xva), *Bva).item()
+                val = (cross_entropy(self.net(Xva), *Bva) + cell_loss("va")).item()
             self.history.append((loss.item(), val))
             if val < best - 1e-5:
                 best, wait = val, 0

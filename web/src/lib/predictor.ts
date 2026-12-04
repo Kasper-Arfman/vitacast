@@ -5,7 +5,7 @@
 export interface PredictorData {
   current_year: number;
   age_min: number; age_max: number;
-  features: string[];                 // ["birth_decade", "male", "income_poverty_ratio"]
+  features: string[];                 // ["birth_decade", "male", "income_poverty_ratio", "income_known"]
   feature_mean: number[]; feature_std: number[];
   age_center: number; age_scale: number;
   base_logit: number[];               // Gompertz start curve, one per age bin
@@ -58,7 +58,7 @@ export function predictSurvival(d: PredictorData, p: Person): number[] {
   const { male, income, count } = d.population;
   for (let r = 0; r < count.length; r++) {
     if (p.sex !== undefined && male[r] !== (p.sex === "Male" ? 1 : 0)) continue;
-    const raw = [birthDecade, male[r], p.income ?? income[r]];
+    const raw = [birthDecade, male[r], p.income ?? income[r], 1];  // population rows: income known
     const x = raw.map((v, i) => (v - d.feature_mean[i]) / d.feature_std[i]);
     const h = hazards(d, x);
     let s = 1;

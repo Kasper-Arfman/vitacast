@@ -79,14 +79,24 @@ const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
       so the model can learn how mortality at each age changes over time and between generations.
     </li>
     <li>
+      <b>Training data:</b> {nn.training_data.nhanes_people.toLocaleString("en")} NHANES participants,
+      plus {nn.training_data.life_table_cells.toLocaleString("en")} cells of the UN's official
+      {nn.training_data.life_table_country} life tables ({nn.training_data.life_table_years[0]}–{nn.training_data.life_table_years[1]},
+      every age 0–99, both sexes). A life-table cell says what share of people of a given age died in a
+      given year: the same kind of information as an NHANES person-year, for millions at once. They
+      teach the trend over time and the ages NHANES lacks. Life tables have no income, so the network
+      has an extra input "income known".
+    </li>
+    <li>
       <b>Network:</b> {nn.architecture}, starting from a Gompertz curve (risk doubling every ~8
       years) and learning deviations from it. Trained with cross-entropy on
       {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
     </li>
   </ul>
   <p class="note">
-    <b>Limits.</b> Deaths in the data run from 1999 to 2019. Predictions for later years (e.g. a
-    40-year-old dying around 2066) assume the trends of those 20 years continue. People whose age
+    <b>Limits.</b> The life tables run to {nn.training_data.life_table_years[1]}. Predictions for later
+    years (e.g. a 40-year-old dying around 2066) extend the trend the network learned from the
+    data; nothing about future improvement is assumed by hand. People whose age
     NHANES top-codes (80+ or 85+) are left out, since their exact age is unknown. Above ~95 there
     are few observations, so the curve's tail is uncertain.
   </p>

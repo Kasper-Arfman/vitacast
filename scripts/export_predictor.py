@@ -12,7 +12,7 @@ Run:  .venv\\Scripts\\python scripts\\export_predictor.py
 import numpy as np
 import pandas as pd
 
-from vitacast import model
+from vitacast import lifetables, model
 from vitacast.export import write_json
 
 from train_neural import CURRENT_YEAR, fit_models
@@ -36,14 +36,15 @@ def predict_python(nn_model, train: pd.DataFrame, age: int, sex, income) -> np.n
 def main() -> None:
     train, _, models, nn_model = fit_models()
     feats = list(model.FEATURES)
-    assert feats == ["birth_decade", "male", "income_poverty_ratio"], feats
+    assert feats == ["birth_decade", "male", "income_poverty_ratio", "income_known"], feats
 
     mlp = nn_model.net.mlp
     to_list = lambda t: np.round(t.detach().cpu().numpy().astype(float), 7).tolist()
     weights = [{"W": to_list(mlp[i].weight), "b": to_list(mlp[i].bias)} for i in (0, 2, 4)]
 
     pop = (train[["male", "income_poverty_ratio"]].value_counts().reset_index(name="count"))
-    first, last = model.observed_age_range(train)
+    _, last = model.observed_age_range(train)
+    first = lifetables.AGES[0]  # life tables cover childhood; NHANES starts at 18
 
     refs = []
     for age, sex, income in REFERENCE_CASES:
@@ -57,6 +58,7 @@ def main() -> None:
 
     write_json("predictor", {
         "current_year": CURRENT_YEAR,
+        "life_table_years": list(lifetables.TRAIN_YEARS),
         "age_min": model.AGE_MIN, "age_max": model.AGE_MAX,
         "data_age_min": first, "data_age_max": last,
         "features": feats,

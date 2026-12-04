@@ -23,11 +23,14 @@ N_BINS = len(AGES)
 
 ENTRY, EXIT, EVENT, FOLLOWUP = "entry_age", "exit_age", "died", "followup_months"
 
-FEATURES = {  # model inputs; age is the time axis, not a feature
+FEATURES = {  # network inputs; age is the time axis, not a feature
     "birth_decade": "Birth year (per decade later)",  # birth year + age = calendar year
     "male": "Male (vs female)",
     "income_poverty_ratio": "Income-to-poverty ratio (per unit, 0-5)",
+    "income_known": "Income known (vs not available)",  # 0 for life-table data (no income)
 }
+# Cox benchmark is trained on NHANES only, where income is always known: leave the flag out.
+COX_FEATURES = ["birth_decade", "male", "income_poverty_ratio"]
 
 
 # ---------- data ----------
@@ -42,6 +45,7 @@ def prepare(df: pd.DataFrame) -> pd.DataFrame:
         "birth_decade": (exam_year - entry) / 10,
         "male": (df["sex"] == "Male").astype(int),
         "income_poverty_ratio": df["income_poverty_ratio"],
+        "income_known": 1,
         ENTRY: entry,
         EXIT: exit_.clip(upper=AGE_MAX),
         EVENT: (df[EVENT] & (exit_ <= AGE_MAX)).astype(int),  # beyond the last bin = censored
