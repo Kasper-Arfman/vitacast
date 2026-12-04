@@ -49,5 +49,7 @@ Original draft: [TODO.md](TODO.md).
 - Website: Astro app in `web/` (pages under `/vitacast/`), later merged into kasperarfman.com (`astro-website` repo). Python writes aggregate JSON to `web/src/data/`; every step adds a visual.
 - Explore tab: row-level participant table published as Parquet (`web/public/vitacast/files/`), queried in-browser with DuckDB-WASM (pivot UI + editable SQL). Chosen deliberately (user decision). Only curated columns from `vitacast.dataset`: no SEQN, no survey design variables. `scripts/build_all.py` refreshes everything.
 - One shared participant table (`data/processed/participants.parquet`, built by `dataset.build()` as step 0): every analysis and website tab reads it. TEST_MODE = one random sample of 10,000 adults across all cycles.
+- Birth year is a model input and must be learned from data, never hard-coded (e.g. no assumed "younger generations live longer"). Predict page takes birth year; age = current year − birth year.
+- Model age axis is 0-120 for training and prediction. Data covers ~18-104; outside that the curves are extrapolated (network: its own curve; life table/Cox: Gompertz) and shown shaded. Below 18 the extrapolation misses infant mortality until we add data on children.
 - No Jupyter notebooks: plain Python code only (library in `src/vitacast/`, runnable entry points in `scripts/`).
 - Data sources: NHANES first; UK Biobank / Lifelines excluded (paid/application).

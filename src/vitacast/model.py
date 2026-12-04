@@ -15,8 +15,10 @@ from sklearn.model_selection import train_test_split
 
 from vitacast import config
 
-AGE_MIN, AGE_MAX = 18, 105
+AGE_MIN, AGE_MAX = 0, 120
 AGES = np.arange(AGE_MIN, AGE_MAX)  # bin k covers ages [AGES[k], AGES[k] + 1)
+# The model covers the full age range. The data only covers ~18 to ~104 (adults, follow-up to 2019):
+# ages outside the observed range are extrapolated (network: its own curve; life table/Cox: Gompertz).
 N_BINS = len(AGES)
 
 ENTRY, EXIT, EVENT, FOLLOWUP = "entry_age", "exit_age", "died", "followup_months"
@@ -108,6 +110,34 @@ def life_expectancy(surv: np.ndarray, from_age: int) -> np.ndarray:
     return from_age + ((surv[:, 1:] + surv[:, :-1]) / 2).sum(axis=1)
 
 
+def gompertz_fit(train: pd.DataFrame) -> np.ndarray:
+    """Hazard per age bin from a Gompertz curve (log-hazard linear in age), fitted to the raw
+    death rates (deaths / person-years at each age). Used to start the network, and to extend
+    the life table and Cox beyond the oldest observed age."""
+    e, x, died, surv_last = to_bins(train)
+    k = np.arange(N_BINS)[None, :]
+    observed = k >= e[:, None]
+    dead = observed & (k == x[:, None]) & died[:, None]
+    alive = observed & ((k < x[:, None]) | ((k == x[:, None]) & surv_last[:, None]))
+    deaths, exposure = dead.sum(0), (alive | dead).sum(0)
+    ok = (deaths > 0) & (exposure > 0)
+    slope, icept = np.polyfit(AGES[ok], np.log(deaths[ok] / exposure[ok]), 1, w=np.sqrt(deaths[ok]))
+    return np.clip(np.exp(icept + slope * AGES), 1e-5, 0.9)
+
+
+def _last_observed_bin(train: pd.DataFrame) -> int:
+    return int(np.floor(train[EXIT].max())) - AGE_MIN
+
+
+def _first_observed_bin(train: pd.DataFrame) -> int:
+    return int(np.floor(train[ENTRY].min())) - AGE_MIN
+
+
+def observed_age_range(train: pd.DataFrame) -> tuple[int, int]:
+    """Youngest and oldest age at which anyone is observed: outside this, curves are extrapolated."""
+    return int(np.floor(train[ENTRY].min())), int(np.floor(train[EXIT].max()))
+
+
 # ---------- models (each exposes .hazards(df) -> (n, N_BINS)) ----------
 
 class LifeTable:
@@ -118,6 +148,8 @@ class LifeTable:
         s = km.survival_function_at_times(np.arange(AGE_MIN, AGE_MAX + 1)).to_numpy()
         s = np.nan_to_num(s, nan=1.0)  # before the first entry nobody is observed yet: S = 1
         self.h = hazards_from_survival(s[None, :])[0]
+        first, last, g = _first_observed_bin(train), _last_observed_bin(train), gompertz_fit(train)
+        self.h[:first], self.h[last:] = g[:first], g[last:]  # outside the data: extrapolate
         return self
 
     def hazards(self, df: pd.DataFrame) -> np.ndarray:
@@ -130,11 +162,19 @@ class Cox:
     def fit(self, train: pd.DataFrame, features: list[str]):
         self.features = features
         self.cph = CoxPHFitter().fit(train[features + [ENTRY, EXIT, EVENT]], EXIT, EVENT, entry_col=ENTRY)
+        self.first, self.last = _first_observed_bin(train), _last_observed_bin(train)
+        self.tail = gompertz_fit(train)
         return self
 
     def hazards(self, df: pd.DataFrame) -> np.ndarray:
         s = self.cph.predict_survival_function(df[self.features], times=np.arange(AGE_MIN, AGE_MAX + 1))
-        return hazards_from_survival(s.T.to_numpy())
+        H = hazards_from_survival(s.T.to_numpy())
+        # Outside the data the baseline is flat (no deaths observed): use Gompertz scaled by this
+        # person's relative risk, h = 1 - (1 - g) ** exp(beta . (x - mean)).
+        rel = self.cph.predict_partial_hazard(df[self.features]).to_numpy()[:, None]
+        outside = np.r_[0:self.first, self.last:N_BINS]
+        H[:, outside] = 1 - (1 - self.tail[None, outside]) ** rel
+        return H
 
 
 def c_index(H: np.ndarray, df: pd.DataFrame, years: int = 10) -> float:

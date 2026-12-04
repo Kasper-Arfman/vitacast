@@ -18,7 +18,7 @@ import torch
 from torch import nn
 
 from vitacast import config
-from vitacast.model import AGES, N_BINS, to_bins
+from vitacast.model import AGES, N_BINS, gompertz_fit, to_bins
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -49,16 +49,6 @@ def _bin_tensors(df: pd.DataFrame, device: str = DEVICE):
 def score_hazards(H: np.ndarray, df: pd.DataFrame) -> float:
     """Cross-entropy of any model's hazard matrix on df: lets us compare models fairly."""
     return cross_entropy(torch.as_tensor(H, dtype=torch.float32), *_bin_tensors(df, "cpu")).item()
-
-
-def gompertz_init(df: pd.DataFrame) -> np.ndarray:
-    """Starting hazards per age: a Gompertz curve (log-hazard linear in age) fitted to the raw
-    death rates (deaths / person-years per age). Gives training a sensible starting shape."""
-    alive, dead = _masks(*_bin_tensors(df, "cpu"), N_BINS)
-    deaths, exposure = dead.sum(0).numpy(), (alive | dead).sum(0).numpy()
-    ok = (deaths > 0) & (exposure > 0)
-    slope, icept = np.polyfit(AGES[ok], np.log(deaths[ok] / exposure[ok]), 1, w=np.sqrt(deaths[ok]))
-    return np.clip(np.exp(icept + slope * AGES), 1e-5, 0.9)
 
 
 class HazardNet(nn.Module):
@@ -111,7 +101,7 @@ class NeuralSurvival:
 
         Xtr, Btr = self._x(tr), _bin_tensors(tr)
         Xva, Bva = self._x(va), _bin_tensors(va)
-        h0 = gompertz_init(tr)
+        h0 = gompertz_fit(tr)  # start from a Gompertz curve, learn deviations
         self.net = HazardNet(len(self.features), np.log(h0 / (1 - h0)), self.hidden).to(DEVICE)
         opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)
 

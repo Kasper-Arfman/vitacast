@@ -17,6 +17,7 @@ import export_participants  # scripts/ is on sys.path when this file is run dire
 import train_baseline
 import train_neural
 import validate_models
+import predict_by_age
 
 from vitacast import config, dataset
 
@@ -26,6 +27,7 @@ STEPS = [
     ("2a  baseline Cox model", train_baseline.main),
     ("2b  neural network", train_neural.main),
     ("3a  validation", validate_models.main),
+    ("P1  predictions by age", predict_by_age.main),
 ]
 
 

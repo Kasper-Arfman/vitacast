@@ -1,0 +1,135 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import p from "../../data/predict_age.json";
+
+const birthMin = p.current_year - p.age_max_input;
+const birthMax = p.current_year - p.age_min;
+---
+
+<VitacastLayout title="Predict">
+  <h2>How long will you live?</h2>
+  <p>
+    Enter the year you were born. For now that is all the model uses: everything else is unknown,
+    so the prediction is for a random person born that year who is alive today ({p.current_year}).
+    {p.meta.test_mode && <span class="badge">test mode</span>}
+  </p>
+
+  <div class="card input">
+    <label for="birth">Year of birth</label>
+    <input id="birth-slider" type="range" min={birthMin} max={birthMax} value="1986" />
+    <input id="birth" type="number" min={birthMin} max={birthMax} value="1986" />
+    <span id="age-label" class="age"></span>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b id="median">–</b><span>median age at death</span></div>
+    <div class="stat"><b id="range">–</b><span>80% range</span></div>
+    <div class="stat"><b id="expectancy">–</b><span>life expectancy</span></div>
+    <div class="stat"><b id="reach">–</b><span id="reach-label">chance to reach 90</span></div>
+  </div>
+  <p class="note" id="explain"></p>
+
+  <div class="card"><div id="density" class="chart"></div></div>
+  <div class="card"><div id="survival" class="chart"></div></div>
+
+  <p class="note">
+    <b>How this is computed.</b> The neural network predicts the risk of dying in every year of age,
+    and takes your birth year as an input: birth year plus age gives the calendar year, so it can
+    learn how mortality changes over time and between generations. Your curve starts at the age you
+    are now (you are alive today). Sex and income are unknown, so we predict for all
+    {p.n_population.toLocaleString("en")} training participants as if they were born in your year,
+    and average: unknown things are averaged out, not guessed. The dashed line is a plain life table
+    (age only) as a cross-check.
+  </p>
+  <p class="note">
+    <b>Limits.</b> Deaths in the data run from 1999 to 2019, so the model has seen little of how
+    generations differ; it is not told that younger generations live longer, it must learn that from
+    data (more survey cycles will help). The data only covers ages {p.data_age_min} to
+    {p.data_age_max}: outside that range (shaded) the curve is extrapolated. Below
+    {p.data_age_min} this is a rough guess: it continues the adult trend and does not know that
+    infant mortality is higher than mortality at age 10. Statistical estimate, not medical advice.
+  </p>
+</VitacastLayout>
+
+<script>
+  import data from "../../data/predict_age.json";
+  import { groupedBarChart } from "../../lib/barchart";
+  import { lineChart } from "../../lib/linechart";
+
+  type Summary = { survival: number[]; death_density: number[]; median: number | null;
+    p10: number | null; p90: number | null; expectancy: number };
+  const ages = data.ages as unknown as Record<string, { neural: Summary; life_table: Summary }>;
+  const X_MAX = 120; // fixed axis: ages 0-120
+  const XS = Array.from({ length: X_MAX + 1 }, (_, i) => i);
+
+  const $ = (id: string) => document.getElementById(id)!;
+  const slider = $("birth-slider") as HTMLInputElement;
+  const input = $("birth") as HTMLInputElement;
+  const fmt = (v: number | null) => (v === null ? `${data.age_max}+` : v.toFixed(0));
+
+  // Place a curve that starts at `age` on the fixed 0-120 axis: alive (1) before today.
+  const onAxis = (age: number, s: number[]) => XS.map((a) => (a < age ? 1 : s[a - age] ?? 0));
+
+  function render(birth: number) {
+    const lo = data.current_year - data.age_max_input, hi = data.current_year - data.age_min;
+    birth = Math.min(Math.max(Math.round(birth), lo), hi);
+    slider.value = input.value = String(birth);
+    const age = data.current_year - birth;
+    $("age-label").textContent = `age ${age} in ${data.current_year}` +
+      (age < data.data_age_min ? " (extrapolated: no data on children yet)" : "");
+    const { neural: n, life_table: lt } = ages[String(age)];
+
+    $("median").textContent = fmt(n.median);
+    $("range").textContent = `${fmt(n.p10)} – ${fmt(n.p90)}`;
+    $("expectancy").textContent = n.expectancy.toFixed(1);
+    const target = age < 90 ? 90 : Math.min(age + 5, data.age_max);
+    $("reach-label").textContent = `chance to reach ${target}`;
+    $("reach").textContent = `${Math.round(100 * n.survival[target - age])}%`;
+    $("explain").textContent =
+      `Of people born in ${birth} who are alive today, half die before age ${fmt(n.median)} ` +
+      `(around ${n.median === null ? "?" : Math.round(birth + n.median)}), half after. ` +
+      `10% die before ${fmt(n.p10)}, and 10% live past ${fmt(n.p90)}.`;
+
+    const markers = [
+      { x: age, label: "today" },
+      ...[n.p10, n.median, n.p90].flatMap((v, i) =>
+        v === null ? [] : [{ x: v, label: ["10%", "median", "90%"][i] }]),
+    ];
+
+    const density = XS.slice(0, -1).map((a) => (a < age ? 0 : +(100 * (n.death_density[a - age] ?? 0)).toFixed(2)));
+    $("density").innerHTML = "<b>At what age will a person born this year die?</b>" + groupedBarChart(
+      XS.slice(0, -1).map(String), [{ name: "Neural network", values: density }], 260) +
+      '<p class="note">Bars: chance (in %) of dying at each age.</p>';
+
+    $("survival").innerHTML = "<b>Chance of still being alive</b>" + lineChart(XS, [
+      { label: "Neural network", y: onAxis(age, n.survival), color: "#13294d" },
+      { label: "Life table (age only)", y: onAxis(age, lt.survival), color: "#9a9a9a", dashed: true },
+    ], { xLabel: "Age", yLabel: "Probability still alive", markers,
+         shades: [{ from: 0, to: data.data_age_min, label: "extrapolated" },
+                  { from: data.data_age_max, to: X_MAX, label: "extrapolated" }] });
+  }
+
+  slider.addEventListener("input", () => render(+slider.value));
+  input.addEventListener("change", () => render(+input.value));
+  render(+input.value);
+</script>
+
+<style>
+  .input { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .input label { font-weight: 600; color: #13294d; }
+  .input input[type="range"] { flex: 1; min-width: 200px; accent-color: #13294d; }
+  .input input[type="number"] { width: 80px; font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
+  .input .age { color: #666; min-width: 110px; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+  .stat { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 150px; }
+  .stat b { display: block; font-size: 1.8em; color: #13294d; }
+  .stat span { font-size: 0.85em; color: #666; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.mark) { font-size: 11px; fill: #666; }
+  .chart :global(.value) { display: none; }
+  .chart :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .chart :global(rect:hover) { opacity: 0.75; }
+</style>
