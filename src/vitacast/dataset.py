@@ -6,6 +6,7 @@ so only include columns that are fine to make public: no SEQN, no survey design 
 
 import pandas as pd
 
+from vitacast import config
 from vitacast.data import mortality, nhanes
 
 SEX = {1: "Male", 2: "Female"}
@@ -47,6 +48,24 @@ def participants(cycle: str) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def all_participants(cycles: list[str]) -> pd.DataFrame:
-    """Participants from several cycles; in TEST_MODE each cycle is sampled separately."""
-    return pd.concat([nhanes.test_sample(participants(c)) for c in cycles], ignore_index=True)
+TABLE_PATH = config.PROCESSED_DIR / "participants.parquet"
+
+
+def build() -> pd.DataFrame:
+    """Build THE participant table (all cycles) and save it. In TEST_MODE: one random
+    sample of TEST_SAMPLE_SIZE adults across all cycles. Every other step reads this file,
+    so all analyses and website tabs use exactly the same people."""
+    df = pd.concat([participants(c) for c in nhanes.CYCLES], ignore_index=True)
+    df = nhanes.test_sample(df).sort_values(["cycle", "age"]).reset_index(drop=True)
+    TABLE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(TABLE_PATH, index=False)
+    print(f"[dataset] saved {TABLE_PATH.name}: {len(df):,} participants "
+          f"({', '.join(f'{c}: {n:,}' for c, n in df['cycle'].value_counts().sort_index().items())})")
+    return df
+
+
+def load() -> pd.DataFrame:
+    """Read the participant table written by build()."""
+    if not TABLE_PATH.exists():
+        raise FileNotFoundError(f"{TABLE_PATH} missing: run scripts/build_all.py first")
+    return pd.read_parquet(TABLE_PATH)

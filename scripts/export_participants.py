@@ -1,17 +1,15 @@
-"""Export the row-level participant table as Parquet for the website's Explore tab.
+"""Publish the shared row-level participant table as Parquet for the website's Explore tab.
 
 Run:  .venv\\Scripts\\python scripts\\export_participants.py
 """
 
 from vitacast import config, dataset
-from vitacast.data import nhanes
 
 OUT = config.WEB_DIR / "public" / "vitacast" / "files" / "participants.parquet"
 
 
 def main() -> None:
-    df = dataset.all_participants(list(nhanes.CYCLES))
-    df = df.sort_values(["cycle", "age"]).reset_index(drop=True)
+    df = dataset.load()  # the shared table: same people as every other step
 
     print(f"\nTEST_MODE={config.TEST_MODE}  rows: {len(df):,}  columns: {df.shape[1]}")
     print(df.head().to_string())

@@ -17,9 +17,10 @@ import explore_demographics  # scripts/ is on sys.path when this file is run dir
 import explore_mortality
 import export_participants
 
-from vitacast import config
+from vitacast import config, dataset
 
 STEPS = [
+    ("0   participant table", dataset.build),  # must run first: all steps read it
     ("1a  demographics", explore_demographics.main),
     ("1b  mortality", explore_mortality.main),
     ("--  explore table", export_participants.main),

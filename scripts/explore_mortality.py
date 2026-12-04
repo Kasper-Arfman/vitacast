@@ -6,7 +6,7 @@ Run:  .venv\\Scripts\\python scripts\\explore_mortality.py
 import pandas as pd
 
 from vitacast import config, dataset
-from vitacast.data import mortality, nhanes
+from vitacast.data import mortality
 from vitacast.export import write_json
 
 
@@ -36,9 +36,9 @@ def summarise(df: pd.DataFrame, cycle: str) -> dict:
 
 
 def main() -> None:
-    print(f"TEST_MODE={config.TEST_MODE}")
-    cycles = list(nhanes.CYCLES)
-    df = dataset.all_participants(cycles)
+    df = dataset.load()
+    print(f"TEST_MODE={config.TEST_MODE}  participants: {len(df):,}")
+    cycles = sorted(df["cycle"].unique())
     write_json("mortality", {
         "source": f"NHANES + NCHS Linked Mortality Files (follow-up to {mortality.FOLLOWUP_YEAR})",
         "age_labels": dataset.AGE_LABELS,

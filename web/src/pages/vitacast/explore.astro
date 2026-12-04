@@ -28,12 +28,12 @@ const measures = [
       <label>Columns
         <select id="cols">
           <option value="">(none)</option>
-          {dims.map((d) => <option value={d} selected={d === "sex"}>{d}</option>)}
+          {dims.map((d) => <option value={d} selected={d === "cycle"}>{d}</option>)}
         </select>
       </label>
       <label>Measure
         <select id="measure">
-          {measures.map((m) => <option value={m.sql}>{m.label}</option>)}
+          {measures.map((m) => <option value={m.sql} selected={m.id === "rate"}>{m.label}</option>)}
         </select>
       </label>
     </div>
@@ -43,6 +43,7 @@ const measures = [
       <button id="run" disabled>Loading database…</button>
       <span id="status" class="note"></span>
     </div>
+    <div id="chart" class="chart"></div>
     <div id="result" class="result"></div>
   </div>
 
@@ -51,11 +52,13 @@ const measures = [
     <code>cycle, age, age_group, sex, ethnicity, education, income_poverty_ratio, died,
     followup_months, cause_of_death</code>. Empty cells (NULL) mean missing: e.g. education is
     only asked of adults 20+, cause of death only exists for those who died.
+    The table contains adults only: NCHS does not link participants under 18 to death records.
   </details>
 </VitacastLayout>
 
 <script>
   import * as duckdb from "@duckdb/duckdb-wasm";
+  import { groupedBarChart, esc } from "../../lib/barchart";
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const rows = $<HTMLSelectElement>("rows");
@@ -65,6 +68,7 @@ const measures = [
   const runBtn = $<HTMLButtonElement>("run");
   const status = $("status");
   const result = $("result");
+  const chart = $("chart");
 
   const label = (c: string) => `coalesce(${c}::VARCHAR, '(missing)')`;
 
@@ -77,15 +81,30 @@ const measures = [
       `ON ${c}_\nUSING ${m}\nGROUP BY ${r}_\nORDER BY 1`;
   }
 
+  const toNum = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const fmt = (v: unknown) => (v === null || v === undefined ? "" : esc(v));
+
   function render(table: any) {
-    const fields: string[] = table.schema.fields.map((f: any) => f.name);
+    const fields: { name: string; numeric: boolean }[] = table.schema.fields.map((f: any) => ({
+      name: f.name,
+      numeric: /^(Int|Uint|Float|Decimal)/.test(String(f.type)),
+    }));
     const data = table.toArray();
-    const fmt = (v: unknown) => (v === null || v === undefined ? "" :
-      typeof v === "bigint" ? v.toString() : String(v));
+    const header = (n: string) => esc(n.replace(/_$/, ""));
+
+    // Chart: first column = categories, every numeric column after it = one series.
+    const [cat, ...rest] = fields;
+    const numeric = rest.filter((f) => f.numeric);
+    chart.innerHTML = cat && numeric.length && data.length <= 60
+      ? groupedBarChart(
+          data.map((r: any) => String(r[cat.name] ?? "(missing)")),
+          numeric.map((f) => ({ name: header(f.name), values: data.map((r: any) => toNum(r[f.name])) })))
+      : "";
+
     result.innerHTML =
-      `<table><thead><tr>${fields.map((f) => `<th>${f.replace(/_$/, "")}</th>`).join("")}</tr></thead>` +
+      `<table><thead><tr>${fields.map((f) => `<th>${header(f.name)}</th>`).join("")}</tr></thead>` +
       `<tbody>${data.map((row: any) =>
-        `<tr>${fields.map((f) => `<td>${fmt(row[f])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+        `<tr>${fields.map((f) => `<td>${fmt(row[f.name])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
 
   async function init() {
@@ -109,6 +128,7 @@ const measures = [
         status.textContent = `${n} participants · query took ${(performance.now() - t0).toFixed(0)} ms`;
       } catch (e) {
         result.innerHTML = "";
+        chart.innerHTML = "";
         status.textContent = `Error: ${(e as Error).message}`;
       }
     }
@@ -137,6 +157,12 @@ const measures = [
   }
   .actions { display: flex; gap: 12px; align-items: center; margin: 8px 0 16px; }
   .result { overflow-x: auto; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; margin-bottom: 12px; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.value) { font-size: 10px; fill: #333; }
+  .chart :global(rect:hover) { opacity: 0.8; }
+  .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
   .result :global(table) { border-collapse: collapse; font-size: 0.9em; }
   .result :global(th), .result :global(td) { padding: 4px 12px; border-bottom: 1px solid #eee; text-align: right; }
   .result :global(th) { background: #13294d; color: #fff; }

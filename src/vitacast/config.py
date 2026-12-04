@@ -17,7 +17,7 @@ PROCESSED_DIR = DATA_DIR / "processed"
 
 # Test mode: work with small subsets so iterations are fast.
 TEST_MODE = os.environ.get("VITACAST_TEST_MODE", "1") == "1"
-TEST_SAMPLE_SIZE = 2_000  # max rows used when TEST_MODE is on
+TEST_SAMPLE_SIZE = 10_000  # participants in the one shared test sample (all cycles together)
 
 # Disk budget for DATA_DIR, in GB. We warn when exceeding it.
 DISK_BUDGET_GB = float(os.environ.get("VITACAST_DISK_BUDGET_GB", "10"))
