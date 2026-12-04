@@ -1,52 +1,67 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
-import BarChart from "../../components/BarChart.astro";
+import GroupedBarChart from "../../components/GroupedBarChart.astro";
 import demo from "../../data/demographics.json";
 import mort from "../../data/mortality.json";
+
+const byCycle = <T extends { cycle: string }>(rows: T[], pick: (r: T) => Record<string, number>) =>
+  rows.map((r) => ({ name: r.cycle, values: pick(r) }));
+
+const causes = [...new Set(mort.cycles.flatMap((c) => Object.keys(c.causes)))];
+const fuYears = Object.keys(mort.cycles[0].followup_years);
 ---
 
 <VitacastLayout title="Data">
-  <h2>
-    {demo.source}
-    {demo.meta.test_mode && <span class="badge">test mode: sample</span>}
-  </h2>
-  <p>
-    <strong>{demo.n_participants.toLocaleString("en")}</strong> participants,
-    {demo.n_columns} variables, median age {demo.age_median}.
-  </p>
+  {demo.meta.test_mode && (
+    <p><span class="badge">test mode</span> Each cycle is a random sample of 2,000 rows.</p>
+  )}
+
+  <h2>Participants</h2>
+  <p>{demo.source}.</p>
+  <table class="summary">
+    <thead><tr><th>Cycle</th><th>Participants</th><th>Variables</th><th>Median age</th></tr></thead>
+    <tbody>
+      {demo.cycles.map((c) => (
+        <tr><td>{c.cycle}</td><td>{c.n_participants.toLocaleString("en")}</td>
+          <td>{c.n_columns}</td><td>{c.age_median}</td></tr>
+      ))}
+    </tbody>
+  </table>
 
   <div class="card">
-    <BarChart data={demo.age_groups} title="Participants by age group" />
-    <p class="note">NHANES top-codes age at 80: everyone 80 or older is recorded as 80.</p>
-  </div>
-
-  <div class="card">
-    <BarChart data={demo.sex} title="Participants by sex" height={200} />
-  </div>
-
-  <h2>
-    Mortality follow-up
-    {mort.meta.test_mode && <span class="badge">test mode: sample</span>}
-  </h2>
-  <p>
-    {mort.source}. Of <strong>{mort.n_adults.toLocaleString("en")}</strong> adults,
-    <strong>{mort.n_deaths}</strong> died during follow-up
-    (median follow-up {mort.followup_years_median} years). Children are not linked.
-  </p>
-
-  <div class="card">
-    <BarChart
-      data={mort.deaths_by_age.map((d) => ({ label: d.label, count: d.pct }))}
-      title="Share who died during follow-up, by age at exam"
-      suffix="%"
-    />
+    <GroupedBarChart categories={demo.age_labels} series={byCycle(demo.cycles, (c) => c.age_groups)}
+      title="Participants by age group" />
     <p class="note">
-      Group sizes: {mort.deaths_by_age.map((d) => `${d.label}: ${d.n}`).join(" · ")}
+      NHANES top-codes age (at 85 in 1999–2006, at 80 later). We cap at 80 in every cycle so they
+      are comparable.
+    </p>
+  </div>
+
+  <h2>Mortality follow-up</h2>
+  <p>{mort.source}. Adults only: children are not linked.</p>
+  <table class="summary">
+    <thead><tr><th>Cycle</th><th>Adults</th><th>Deaths</th><th>Median follow-up</th></tr></thead>
+    <tbody>
+      {mort.cycles.map((c) => (
+        <tr><td>{c.cycle}</td><td>{c.n_adults.toLocaleString("en")}</td>
+          <td>{c.n_deaths.toLocaleString("en")} ({(100 * c.n_deaths / c.n_adults).toFixed(1)}%)</td>
+          <td>{c.followup_years_median} years</td></tr>
+      ))}
+    </tbody>
+  </table>
+
+  <div class="card">
+    <GroupedBarChart categories={mort.age_labels} series={byCycle(mort.cycles, (c) => c.deaths_pct_by_age)}
+      title="Share who died during follow-up, by age at exam" suffix="%" />
+    <p class="note">
+      The difference between cycles is follow-up time, not health: 1999–2000 participants were
+      followed for ~20 years, 2017–2018 participants for ~2.
     </p>
   </div>
 
   <div class="card">
-    <BarChart data={mort.followup_years} title="Follow-up time (years)" height={200} />
+    <GroupedBarChart categories={fuYears} series={byCycle(mort.cycles, (c) => c.followup_years)}
+      title="Follow-up time (years since exam)" showValues={false} />
     <p class="note">
       Most people are still alive at the end of follow-up: their time is "censored". Survival
       models use this partial information instead of throwing it away.
@@ -54,8 +69,15 @@ import mort from "../../data/mortality.json";
   </div>
 
   <div class="card">
-    <BarChart data={mort.causes} title="Leading causes of death" height={200} />
+    <GroupedBarChart categories={causes} series={byCycle(mort.cycles, (c) => c.causes)}
+      title="Leading causes of death" height={300} />
   </div>
 
-  <p class="note">Generated {demo.meta.generated_at}</p>
+  <p class="note">Generated {mort.meta.generated_at}</p>
 </VitacastLayout>
+
+<style>
+  .summary { border-collapse: collapse; margin: 8px 0 16px; font-size: 0.95em; }
+  .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
+  .summary th { color: #13294d; }
+</style>

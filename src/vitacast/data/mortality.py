@@ -30,17 +30,17 @@ COLSPECS = {
     "PERMTH_EXM": (46, 48),    # person-months of follow-up from exam
 }
 
-CAUSES = {
-    1: "Heart disease",
-    2: "Cancer",
-    3: "Chronic lower respiratory",
-    4: "Accidents",
-    5: "Stroke",
+CAUSES = {  # short labels for charts; full NCHS names in comments
+    1: "Heart",          # diseases of heart
+    2: "Cancer",         # malignant neoplasms
+    3: "Lung (CLRD)",    # chronic lower respiratory diseases
+    4: "Accidents",      # unintentional injuries
+    5: "Stroke",         # cerebrovascular diseases
     6: "Alzheimer's",
     7: "Diabetes",
-    8: "Influenza & pneumonia",
-    9: "Kidney disease",
-    10: "Other",
+    8: "Flu/pneumonia",
+    9: "Kidney",         # nephritis, nephrotic syndrome and nephrosis
+    10: "Other",         # all other causes (residual)
 }
 
 

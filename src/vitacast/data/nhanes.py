@@ -13,17 +13,22 @@ from vitacast import config
 
 BASE_URL = "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/{start_year}/DataFiles/{name}.xpt"
 
-# cycle label -> (start year used in the URL, file suffix)
+# cycle label -> (start year used in the URL, file suffix). 1999-2000 files have no suffix.
 CYCLES = {
+    "1999-2000": (1999, ""),
     "2017-2018": (2017, "J"),
 }
+
+
+def file_name(component: str, cycle: str) -> str:
+    _, suffix = CYCLES[cycle]
+    return f"{component}_{suffix}" if suffix else component
 
 XPT_MAGIC = b"HEADER RECORD*******LIBRARY HEADER RECORD"
 
 
 def raw_path(component: str, cycle: str) -> Path:
-    _, suffix = CYCLES[cycle]
-    return config.RAW_DIR / "nhanes" / cycle / f"{component}_{suffix}.xpt"
+    return config.RAW_DIR / "nhanes" / cycle / f"{file_name(component, cycle)}.xpt"
 
 
 def download(component: str, cycle: str, force: bool = False) -> Path:
@@ -33,8 +38,8 @@ def download(component: str, cycle: str, force: bool = False) -> Path:
         print(f"[nhanes] cached: {path.name}")
         return path
 
-    start_year, suffix = CYCLES[cycle]
-    url = BASE_URL.format(start_year=start_year, name=f"{component}_{suffix}")
+    start_year, _ = CYCLES[cycle]
+    url = BASE_URL.format(start_year=start_year, name=file_name(component, cycle))
     print(f"[nhanes] downloading {url}")
     resp = requests.get(url, timeout=120, headers={"User-Agent": "vitacast-research"})
     resp.raise_for_status()

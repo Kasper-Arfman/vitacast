@@ -1,0 +1,80 @@
+---
+// Grouped vertical bar chart (one bar per series within each category), static SVG.
+interface Props {
+  categories: string[];
+  series: { name: string; values: Record<string, number> }[];
+  title?: string;
+  height?: number;
+  suffix?: string;      // appended to value labels, e.g. "%"
+  showValues?: boolean; // print values above bars (off for dense charts)
+}
+const { categories, series, title, height = 280, suffix = "", showValues = true } = Astro.props;
+
+const COLORS = ["#13294d", "#e07a2e", "#3a8f6b", "#8e5bb5"];
+const width = 680;
+const m = { top: 20, right: 10, bottom: 30, left: 44 };
+const innerW = width - m.left - m.right;
+const innerH = height - m.top - m.bottom;
+
+const val = (s: Props["series"][number], c: string) => s.values[c] ?? 0;
+const max = Math.max(1, ...series.flatMap((s) => categories.map((c) => val(s, c))));
+const mag = 10 ** Math.floor(Math.log10(max));
+const step = mag * (max / mag > 5 ? 2 : max / mag > 2 ? 1 : 0.5);
+const top = Math.ceil(max / step) * step;
+const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => +(i * step).toFixed(6));
+
+const band = innerW / categories.length;
+const groupW = band * 0.8;
+const barW = groupW / series.length;
+const y = (v: number) => innerH - (v / top) * innerH;
+const x = (ci: number, si: number) => ci * band + (band - groupW) / 2 + si * barW;
+---
+
+<figure>
+  {title && <figcaption>{title}</figcaption>}
+  <div class="legend">
+    {series.map((s, i) => (
+      <span><i style={`background:${COLORS[i % COLORS.length]}`}></i>{s.name}</span>
+    ))}
+  </div>
+  <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
+    <g transform={`translate(${m.left},${m.top})`}>
+      {ticks.map((t) => (
+        <g>
+          <line x1="0" x2={innerW} y1={y(t)} y2={y(t)} class="grid" />
+          <text x="-8" y={y(t)} class="tick" text-anchor="end" dominant-baseline="middle">{t}</text>
+        </g>
+      ))}
+      {categories.map((c, ci) => (
+        <g>
+          {series.map((s, si) => (
+            <g>
+              <rect x={x(ci, si) + 1} y={y(val(s, c))} width={Math.max(barW - 2, 1)}
+                    height={innerH - y(val(s, c))} rx="2" fill={COLORS[si % COLORS.length]}>
+                <title>{s.name} · {c}: {val(s, c)}{suffix}</title>
+              </rect>
+              {showValues && (
+                <text x={x(ci, si) + barW / 2} y={y(val(s, c)) - 4} class="value" text-anchor="middle">
+                  {val(s, c)}{suffix}
+                </text>
+              )}
+            </g>
+          ))}
+          <text x={ci * band + band / 2} y={innerH + 18} class="tick" text-anchor="middle">{c}</text>
+        </g>
+      ))}
+    </g>
+  </svg>
+</figure>
+
+<style>
+  figure { margin: 0; }
+  figcaption { font-weight: 600; }
+  .legend { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 2px 0 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  svg { width: 100%; height: auto; max-width: 680px; display: block; }
+  rect:hover { opacity: 0.8; }
+  .grid { stroke: #e6e6e6; }
+  .tick { font-size: 12px; fill: #666; }
+  .value { font-size: 10px; fill: #333; }
+</style>

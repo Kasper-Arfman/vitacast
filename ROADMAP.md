@@ -11,7 +11,8 @@ Original draft: [TODO.md](TODO.md).
 - [x] Download one NHANES cycle (2017-2018 demographics)
 - [x] Download matching Linked Mortality File, merge, explore (deaths, follow-up, causes)
 - [x] Website: Data tab with demographics + mortality charts
-- [ ] Add an older cycle with long follow-up (e.g. 1999-2000, ~20 years)
+- [x] Add an older cycle with long follow-up (1999-2000, ~20 years); harmonise age cap (80) and ethnicity (RIDRETH1)
+- [x] Explore tab (pivot tables / SQL, DuckDB-WASM)
 - [ ] Add a few features (questionnaires/exams) + missingness overview
 
 ## Phase 2 — Baseline survival model
