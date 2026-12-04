@@ -1,0 +1,24 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+---
+
+<VitacastLayout title="Overview">
+  <p>
+    vitacast estimates life expectancy, as a full probability distribution, from public health
+    survey data. This site grows with the project: every analysis step adds a visual here.
+  </p>
+
+  <div class="card">
+    <h2>Progress</h2>
+    <ul>
+      <li>✅ Project setup</li>
+      <li>✅ NHANES 2017–2018 demographics: see the <a href="/vitacast/data/">Data</a> tab</li>
+      <li>⏳ Link mortality follow-up</li>
+      <li>⏳ Baseline survival model</li>
+    </ul>
+  </div>
+
+  <p class="note">
+    Estimates are statistical, for people with similar characteristics. They are not medical advice.
+  </p>
+</VitacastLayout>

@@ -1,0 +1,27 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import BarChart from "../../components/BarChart.astro";
+import demo from "../../data/demographics.json";
+---
+
+<VitacastLayout title="Data">
+  <h2>
+    {demo.source}
+    {demo.meta.test_mode && <span class="badge">test mode: sample</span>}
+  </h2>
+  <p>
+    <strong>{demo.n_participants.toLocaleString("en")}</strong> participants,
+    {demo.n_columns} variables, median age {demo.age_median}.
+  </p>
+
+  <div class="card">
+    <BarChart data={demo.age_groups} title="Participants by age group" />
+    <p class="note">NHANES top-codes age at 80: everyone 80 or older is recorded as 80.</p>
+  </div>
+
+  <div class="card">
+    <BarChart data={demo.sex} title="Participants by sex" height={200} />
+  </div>
+
+  <p class="note">Generated {demo.meta.generated_at}</p>
+</VitacastLayout>
