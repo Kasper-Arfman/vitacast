@@ -5,7 +5,7 @@ import LineChart from "../../components/LineChart.astro";
 import v from "../../data/validation.json";
 
 const COLORS: Record<string, string> = {
-  "Cox": "#e07a2e", "Neural network": "#13294d", "Population average (no skill)": "#9a9a9a",
+  "Cox": "#e07a2e", "Neural network": "#13294d", "Life table (age only)": "#9a9a9a",
 };
 const color = (name: string) => COLORS[name] ?? "#666";
 const calSeries = (year: number) => v.models.map((mod) => ({
@@ -20,7 +20,9 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
   <p>
     All scores are measured on the <strong>test set</strong>: {v.n_test.toLocaleString("en")}
     people ({v.deaths_test} deaths) that no model saw during training. As a reference we include a
-    model with no skill: it gives everyone the same, population-average survival curve.
+    life table: it knows only age, and gives everyone of the same age the same survival curve.
+    All models predict per year of age; here each person's predictions are turned into their
+    chance of surviving 1, 2, ... years after the exam and compared with what happened.
     {v.meta.test_mode && <span class="badge">test mode</span>}
   </p>
 
@@ -61,9 +63,8 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
     ))}
   </div>
   <p class="note">
-    Note the no-skill model: it predicts the same risk for everyone, so all its dots sit at one
-    predicted value. It is right on average, but cannot tell people apart. Good calibration alone is
-    not enough; a model must also <em>discriminate</em>, which the Brier score and C-index capture.
+    Good calibration alone is not enough: a model must also <em>discriminate</em> (tell people
+    apart), which the Brier score and C-index capture.
     Each group has about {Math.round(v.n_test / 10)} people, so differences of a few percentage
     points are within noise.
   </p>
@@ -72,13 +73,14 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
     <LineChart
       x={v.brier_years}
       lines={v.models.map((mod) => ({ label: mod.name.split(" (")[0], y: mod.brier, color: color(mod.name) }))}
-      yMax={0.2} yFormat={(n: number) => n.toFixed(2)}
+      yMax={0.15} yFormat={(n: number) => n.toFixed(2)}
       xLabel="Years after exam" yLabel="Brier score (lower = better)"
       title="Prediction error over time"
     />
     <p class="note">
       Error grows with the horizon: predicting 15 years ahead is harder than 1 year ahead. The gap
-      between the models and the grey no-skill line is what the features (age, sex, income) buy us.
+      between a model and the grey life-table line is what its features (sex, income, birth year) add
+      on top of age.
     </p>
   </div>
 

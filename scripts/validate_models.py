@@ -1,11 +1,14 @@
-"""Step 3a: validate Cox and the neural network on the test set: calibration + Brier scores.
+"""Step 3a: validate all models on the test set: calibration + Brier scores.
+
+The models predict per year of age; here we turn that into each person's predicted survival
+over their own follow-up after the exam, and compare with what actually happened.
 
 Run:  .venv\\Scripts\\python scripts\\validate_models.py
 """
 
 import numpy as np
 
-from vitacast import model, neural, validation
+from vitacast import model, validation
 from vitacast.export import write_json
 
 from train_neural import fit_models
@@ -15,19 +18,14 @@ BRIER_YEARS = list(range(1, 16))  # beyond ~15 years few people remain under obs
 
 
 def main() -> None:
-    train, test, models, _ = fit_models()
-    months = test[model.DURATION].to_numpy().astype(float)
+    _, test, models, _ = fit_models()
+    months = test[model.FOLLOWUP].to_numpy().astype(float)
     died = test[model.EVENT].to_numpy().astype(int)
-
-    # Add the no-skill reference: everyone gets the training set's average survival curve.
-    pop = validation.population_survival(train[model.DURATION].to_numpy().astype(float),
-                                         train[model.EVENT].to_numpy().astype(int),
-                                         len(test), neural.N_BINS)
-    survs = {name: fn(test) for name, fn in models.items()}
-    survs["Population average (no skill)"] = pop
+    entry = test[model.ENTRY].to_numpy()
 
     out = {"calibration_years": CALIBRATION_YEARS, "brier_years": BRIER_YEARS, "models": []}
-    for name, s in survs.items():
+    for name, mdl in models.items():
+        s = model.followup_survival(mdl.hazards(test), entry)
         brier = validation.brier_scores(s, months, died, BRIER_YEARS)
         ibs = validation.integrated_brier(brier)
         cal = {y: validation.calibration(s, months, died, y) for y in CALIBRATION_YEARS}

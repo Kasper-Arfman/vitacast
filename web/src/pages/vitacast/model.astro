@@ -1,61 +1,128 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import LineChart from "../../components/LineChart.astro";
-import m from "../../data/model_baseline.json";
+import cox from "../../data/model_baseline.json";
 import nn from "../../data/model_neural.json";
 
-const AGE_COLORS: Record<number, string> = { 40: "#3a8f6b", 60: "#e07a2e", 80: "#13294d" };
-const lines = m.curves.map((c) => ({
-  label: c.label, y: c.survival, color: AGE_COLORS[c.age], dashed: c.sex === "Male",
-}));
-
-// Forest plot of hazard ratios on a log scale
-const fw = 560, rowH = 36, left = 250, plotW = fw - left - 20;
-const lo = 0.5, hi = 4;
-const fx = (v: number) => left + (Math.log(v / lo) / Math.log(hi / lo)) * plotW;
-const fh = m.hazard_ratios.length * rowH + 30;
-const nnLines = (sex: string) => nn.curves.filter((c) => c.sex === sex).flatMap((c) => [
-  { label: `${c.age} neural`, y: c.neural, color: AGE_COLORS[c.age] },
-  { label: `${c.age} Cox`, y: c.cox, color: AGE_COLORS[c.age], dashed: true },
+const AGE_COLORS: Record<number, string> = { 20: "#8e5bb5", 40: "#3a8f6b", 60: "#e07a2e", 80: "#13294d" };
+const FIRST = 20; // charts start at the youngest example age
+const ages = Array.from({ length: nn.age_max - FIRST + 1 }, (_, i) => FIRST + i);
+// Curves start at each person's current age; pad earlier ages with 1 (alive today).
+const pad = (from: number, s: number[]) => [...Array(from - FIRST).fill(1), ...s];
+const curveLines = (sex: string) => nn.examples.filter((e) => e.sex === sex).flatMap((e) => [
+  { label: `${e.age} neural`, y: pad(e.age, e.neural.survival), color: AGE_COLORS[e.age] },
+  { label: `${e.age} Cox`, y: pad(e.age, e.cox.survival), color: AGE_COLORS[e.age], dashed: true },
 ]);
+
 const models = Object.entries(nn.results);
-const best = (k: "cross_entropy_test" | "c_index_test", lowIsBest: boolean) =>
-  Math.min(...models.map(([, r]) => (lowIsBest ? 1 : -1) * r[k])) * (lowIsBest ? 1 : -1);
+const bestOf = (k: "cross_entropy_test" | "c_index_test", low: boolean) =>
+  (low ? Math.min : Math.max)(...models.map(([, r]) => r[k]));
+const fmt = (v: number | null) => (v === null ? `> ${nn.age_max}` : v.toFixed(1));
+
+// Forest plot of Cox hazard ratios on a log scale
+const fw = 560, rowH = 36, left = 250, plotW = fw - left - 20, lo = 0.5, hi = 2;
+const fx = (v: number) => left + (Math.log(v / lo) / Math.log(hi / lo)) * plotW;
+const fh = cox.hazard_ratios.length * rowH + 30;
 const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
 ---
 
 <VitacastLayout title="Model">
-  <h2>Baseline: Cox proportional hazards</h2>
+  <h2>Survival by age</h2>
   <p>
-    A deliberately simple first model with three features: age, sex and income. It estimates how
-    each feature multiplies the risk of dying at any moment (the <em>hazard</em>).
-    {m.meta.test_mode && <span class="badge">test mode</span>}
+    The core model is a neural network that predicts, for every year of age from {18} to
+    {nn.age_max - 1}, the risk of dying during that year. Chaining those risks gives a full
+    survival curve from any age, and with it the distribution of the age at death.
+    {nn.meta.test_mode && <span class="badge">test mode</span>}
   </p>
 
-  <div class="stats">
-    <div class="stat"><b>{m.c_index.full_test}</b><span>C-index (test set)</span></div>
-    <div class="stat"><b>{m.c_index.age_only_test}</b><span>C-index, age only</span></div>
-    <div class="stat"><b>{m.n_train.toLocaleString("en")}</b><span>train ({m.deaths_train} deaths)</span></div>
-    <div class="stat"><b>{m.n_test.toLocaleString("en")}</b><span>test ({m.deaths_test} deaths)</span></div>
-  </div>
+  <table class="summary">
+    <thead>
+      <tr><th>Alive today ({nn.current_year})</th><th>Born</th><th>Median age at death</th>
+        <th>80% range</th><th>Life expectancy</th><th>Cox median</th></tr>
+    </thead>
+    <tbody>
+      {nn.examples.map((e) => (
+        <tr>
+          <td>{e.label}</td><td>{e.born}</td>
+          <td><b>{fmt(e.neural.median)}</b></td>
+          <td>{fmt(e.neural.p10)} – {fmt(e.neural.p90)}</td>
+          <td>{e.neural.expectancy}</td>
+          <td>{fmt(e.cox.median)}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
   <p class="note">
-    C-index: for two random people, how often does the model correctly say who dies first?
-    0.5 = coin flip, 1 = perfect. Age alone already scores {m.c_index.age_only_test}: most of what
-    predicts death in the next 20 years is age. {m.n_dropped_missing.toLocaleString("en")}
-    participants with missing income are left out for now.
+    Income-to-poverty ratio fixed at the median ({nn.income_ratio}). "80% range": 10% die before the
+    first age, 10% after the second. For comparison, official US life tables (2019) give a life
+    expectancy at 40 of about 82.6 for women and 78.6 for men.
+  </p>
+
+  <div class="card">
+    <LineChart x={ages} lines={curveLines("Female")} xLabel="Age" yLabel="Probability still alive"
+      title="Women alive today at 20, 40, 60, 80: neural (solid) vs Cox (dashed)" />
+  </div>
+  <div class="card">
+    <LineChart x={ages} lines={curveLines("Male")} xLabel="Age" yLabel="Probability still alive"
+      title="Men alive today at 20, 40, 60, 80: neural (solid) vs Cox (dashed)" />
+  </div>
+
+  <h2>How the model works</h2>
+  <ul>
+    <li>
+      <b>Age is the time axis.</b> Each participant is an observation window on it: from their age at
+      the exam until death or the end of follow-up (2019). Thousands of overlapping windows together
+      cover ages 18 to {nn.age_max}.
+    </li>
+    <li>
+      <b>Inputs:</b> sex, income, and <b>birth year</b>. Birth year plus age gives the calendar year,
+      so the model can learn how mortality at each age changes over time and between generations.
+    </li>
+    <li>
+      <b>Network:</b> {nn.architecture}, starting from a Gompertz curve (risk doubling every ~8
+      years) and learning deviations from it. Trained with cross-entropy on
+      {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
+    </li>
+  </ul>
+  <p class="note">
+    <b>Limits.</b> Deaths in the data run from 1999 to 2019. Predictions for later years (e.g. a
+    40-year-old dying around 2066) assume the trends of those 20 years continue. People whose age
+    NHANES top-codes (80+ or 85+) are left out, since their exact age is unknown. Above ~95 there
+    are few observations, so the curve's tail is uncertain.
+  </p>
+
+  <h2>Neural network vs benchmarks</h2>
+  <table class="summary">
+    <thead><tr><th>Model</th><th>Cross-entropy (test) ↓</th><th>Cross-entropy (train)</th><th>C-index (test) ↑</th></tr></thead>
+    <tbody>
+      {models.map(([name, r]) => (
+        <tr>
+          <td>{name}</td>
+          <td class:list={{ best: r.cross_entropy_test === bestOf("cross_entropy_test", true) }}>{r.cross_entropy_test}</td>
+          <td>{r.cross_entropy_train}</td>
+          <td class:list={{ best: r.c_index_test === bestOf("c_index_test", false) }}>{r.c_index_test}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="note">
+    Cross-entropy: how much probability the model gave to what actually happened (lower = better).
+    C-index: how often the model correctly ranks who dies first within 10 years of the exam.
+    The life table knows only age, and is the reference every model must beat. See also the
+    <a href="/vitacast/validation/">Validation</a> tab.
   </p>
 
   <div class="card">
     <figure>
-      <figcaption>Hazard ratios (95% confidence interval)</figcaption>
+      <figcaption>Cox benchmark: hazard ratios (95% confidence interval)</figcaption>
       <svg viewBox={`0 0 ${fw} ${fh}`} class="forest">
-        {[0.5, 1, 2, 4].map((t) => (
+        {[0.5, 1, 2].map((t) => (
           <g>
             <line x1={fx(t)} x2={fx(t)} y1="0" y2={fh - 24} class={t === 1 ? "ref" : "grid"} />
             <text x={fx(t)} y={fh - 8} class="tick" text-anchor="middle">{t}×</text>
           </g>
         ))}
-        {m.hazard_ratios.map((h, i) => {
+        {cox.hazard_ratios.map((h, i) => {
           const y = i * rowH + rowH / 2;
           return (
             <g>
@@ -71,57 +138,12 @@ const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
       </svg>
     </figure>
     <p class="note">
-      Above 1 = higher risk, below 1 = lower risk. Risk rises about
-      {m.hazard_ratios[0].hr}× per decade of age: it roughly doubles every 8 years
-      (the Gompertz law of mortality).
+      Risk at the same age, relative to the reference. Above 1 = higher risk. Age itself has no
+      ratio here: it is the time axis.
     </p>
   </div>
 
-  <div class="card">
-    <LineChart x={m.curve_years} lines={lines} xLabel="Years after exam"
-      yLabel="Probability still alive" title="Predicted survival for example people" />
-    <p class="note">
-      Solid = female, dashed = male. Income-to-poverty ratio fixed at the median
-      ({m.curves_income_ratio}). Curves stop at 20 years: the longest follow-up we have.
-    </p>
-  </div>
-
-  <h2>Neural network vs Cox</h2>
-  <p>
-    The core model of this project: a neural network ({nn.architecture}) trained with
-    <em>cross-entropy</em>: for every person it is scored on how much probability it gave to what
-    actually happened (alive each year, death in the year it occurred). Same features, same
-    train/test split as Cox. Trained on {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
-  </p>
-  <table class="summary">
-    <thead><tr><th>Model</th><th>Cross-entropy (test) ↓</th><th>Cross-entropy (train)</th><th>C-index (test) ↑</th></tr></thead>
-    <tbody>
-      {models.map(([name, r]) => (
-        <tr>
-          <td>{name}</td>
-          <td class:list={{ best: r.cross_entropy_test === best("cross_entropy_test", true) }}>{r.cross_entropy_test}</td>
-          <td>{r.cross_entropy_train}</td>
-          <td class:list={{ best: r.c_index_test === best("c_index_test", false) }}>{r.c_index_test}</td>
-        </tr>
-      ))}
-    </tbody>
-  </table>
-  <p class="note">
-    With only three features there is little for a neural network to discover, so matching Cox is
-    the goal here: it shows the pipeline and loss are correct. The network should pull ahead once
-    we add many features with interactions.
-  </p>
-
-  <div class="card">
-    <LineChart x={nn.curve_years} lines={nnLines("Female")} xLabel="Years after exam"
-      yLabel="Probability still alive" title="Women aged 40, 60, 80: neural (solid) vs Cox (dashed)" />
-  </div>
-  <div class="card">
-    <LineChart x={nn.curve_years} lines={nnLines("Male")} xLabel="Years after exam"
-      yLabel="Probability still alive" title="Men aged 40, 60, 80: neural (solid) vs Cox (dashed)" />
-  </div>
-
-  <p class="note">Generated {m.meta.generated_at}</p>
+  <p class="note">Generated {nn.meta.generated_at}</p>
 </VitacastLayout>
 
 <style>
@@ -129,10 +151,6 @@ const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
   .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
   .summary th { color: #13294d; }
   .summary .best { font-weight: 700; color: #3a8f6b; }
-  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
-  .stat { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
-  .stat b { display: block; font-size: 1.6em; color: #13294d; }
-  .stat span { font-size: 0.85em; color: #666; }
   figure { margin: 0; }
   figcaption { font-weight: 600; margin-bottom: 6px; }
   .forest { width: 100%; max-width: 560px; height: auto; display: block; }

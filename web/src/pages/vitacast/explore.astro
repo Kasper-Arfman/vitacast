@@ -33,7 +33,7 @@ const measures = [
       </label>
       <label>Measure
         <select id="measure">
-          {measures.map((m) => <option value={m.sql} selected={m.id === "rate"}>{m.label}</option>)}
+          {measures.map((m) => <option value={m.sql} selected={m.id === "count"}>{m.label}</option>)}
         </select>
       </label>
     </div>
@@ -49,7 +49,7 @@ const measures = [
 
   <details class="note">
     <summary>Columns</summary>
-    <code>cycle, age, age_group, sex, ethnicity, education, income_poverty_ratio, died,
+    <code>cycle, age, age_topcoded, age_group, sex, ethnicity, education, income_poverty_ratio, died,
     followup_months, cause_of_death</code>. Empty cells (NULL) mean missing: e.g. education is
     only asked of adults 20+, cause of death only exists for those who died.
     The table contains adults only: NCHS does not link participants under 18 to death records.

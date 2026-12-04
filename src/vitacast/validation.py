@@ -61,10 +61,3 @@ def integrated_brier(scores: dict[int, float]) -> float:
     """Average Brier score over the evaluated years (lower = better)."""
     return float(np.mean(list(scores.values())))
 
-
-def population_survival(train_months: np.ndarray, train_died: np.ndarray, n_people: int,
-                        n_years: int) -> np.ndarray:
-    """'No-skill' reference: everyone gets the same Kaplan-Meier survival curve of the training set."""
-    km = _km(train_months, train_died)
-    s = km.survival_function_at_times(np.arange(1, n_years + 1) * 12).to_numpy()
-    return np.tile(s, (n_people, 1))

@@ -1,4 +1,4 @@
-"""Step 2b: neural survival network (cross-entropy) vs. the Cox baseline, same data and split.
+"""Step 2b/2c: neural survival network on the age axis vs. Cox and a life table. Same data and split.
 
 Run:  .venv\\Scripts\\python scripts\\train_neural.py
 """
@@ -7,78 +7,84 @@ import time
 
 import numpy as np
 import pandas as pd
-from lifelines.utils import concordance_index
 
 from vitacast import config, dataset, model, neural
 from vitacast.export import write_json
 
-EXAMPLES = [{"age": a, "sex": s} for a in (40, 60, 80) for s in ("Female", "Male")]
-YEARS = np.arange(1, neural.N_BINS + 1)  # S is given at the end of each yearly bin
-
-
-def c_index_at(surv: np.ndarray, df: pd.DataFrame, year: int = 10) -> float:
-    """C-index using predicted risk of death by `year` years (higher risk should die first)."""
-    risk = 1 - surv[:, year - 1]
-    return float(concordance_index(df[model.DURATION], -risk, df[model.EVENT]))
+CURRENT_YEAR = 2026
+EXAMPLES = [{"age": a, "sex": s} for a in (20, 40, 60, 80) for s in ("Female", "Male")]
 
 
 def fit_models():
-    """Fit Cox and the neural network on the same train split.
+    """Fit life table, Cox and the neural network on the same train split.
 
-    Returns (train, test, {model name: function df -> survival matrix (n, N_BINS)}, nn_model).
+    Returns (train, test, {name: fitted model with .hazards(df)}, nn_model).
     """
-    df = dataset.load()
-    X = model.prepare(df)
+    X = model.prepare(dataset.load())
     train, test = model.split(X)
     feats = list(model.FEATURES)
     print(f"TEST_MODE={config.TEST_MODE}  device={neural.DEVICE}  train {len(train):,}  test {len(test):,}")
 
     t0 = time.perf_counter()
-    nn_model = neural.NeuralSurvival(feats).fit(train, model.DURATION, model.EVENT)
+    nn_model = neural.NeuralSurvival(feats).fit(train)
     print(f"neural: {nn_model.epochs_run} epochs in {time.perf_counter() - t0:.1f}s, "
           f"best validation cross-entropy {nn_model.best_val:.4f}")
 
-    # Cox, same training data, survival read off at the same yearly points
-    cox = model.fit_cox(train, feats)
-    cox_surv = lambda d: cox.predict_survival_function(d[feats], times=YEARS * 12).T.to_numpy()
-    return train, test, {"Cox": cox_surv, "Neural network": nn_model.survival}, nn_model
+    models = {
+        "Life table (age only)": model.LifeTable().fit(train),
+        "Cox": model.Cox().fit(train, feats),
+        "Neural network": nn_model,
+    }
+    return train, test, models, nn_model
 
 
 def main() -> None:
     train, test, models, nn_model = fit_models()
 
     results = {}
-    for name, surv_fn in models.items():
-        s_test, s_train = surv_fn(test), surv_fn(train)
+    for name, mdl in models.items():
+        H_test, H_train = mdl.hazards(test), mdl.hazards(train)
         results[name] = {
-            "cross_entropy_test": neural.score_hazards(neural.hazards_from_survival(s_test), test,
-                                                      model.DURATION, model.EVENT),
-            "cross_entropy_train": neural.score_hazards(neural.hazards_from_survival(s_train), train,
-                                                       model.DURATION, model.EVENT),
-            "c_index_test": c_index_at(s_test, test),
+            "cross_entropy_test": neural.score_hazards(H_test, test),
+            "cross_entropy_train": neural.score_hazards(H_train, train),
+            "c_index_test": model.c_index(H_test, test),
         }
     print("\n" + pd.DataFrame(results).round(4).to_string())
 
-    # Survival curves for the same example people as the Cox page
+    # Example people, alive today at their age: survival curve from that age onwards.
     ipr = float(train["income_poverty_ratio"].median())
-    ex = pd.DataFrame([{"age_per_10y": e["age"] / 10, "male": int(e["sex"] == "Male"),
-                        "income_poverty_ratio": ipr} for e in EXAMPLES])
-    s_nn, s_cox = models["Neural network"](ex), models["Cox"](ex)
-    with_start = lambda s: [1.0] + [round(float(v), 4) for v in s]
-    curves = [{"label": f"{e['sex']}, {e['age']}", "age": e["age"], "sex": e["sex"],
-               "neural": with_start(s_nn[i]), "cox": with_start(s_cox[i])}
-              for i, e in enumerate(EXAMPLES)]
-    for c in curves:
-        print(f"  20-y survival {c['label']:>11}: neural {c['neural'][20]:.2f}  cox {c['cox'][20]:.2f}")
+    examples = []
+    for e in EXAMPLES:
+        person = pd.DataFrame([{"birth_decade": (CURRENT_YEAR - e["age"]) / 10,
+                                "male": int(e["sex"] == "Male"), "income_poverty_ratio": ipr}])
+        entry = {"age": e["age"], "sex": e["sex"], "label": f"{e['sex']}, {e['age']}",
+                 "born": CURRENT_YEAR - e["age"]}
+        for name in ("Neural network", "Cox"):
+            S = model.survival_from_age(models[name].hazards(person), e["age"])
+            q10, q50, q90 = model.age_at_death_quantiles(S, e["age"])[0]
+            key = "neural" if name == "Neural network" else "cox"
+            entry[key] = {
+                "survival": [round(float(v), 4) for v in S[0]],
+                "median": None if np.isnan(q50) else round(float(q50), 1),
+                "p10": None if np.isnan(q10) else round(float(q10), 1),
+                "p90": None if np.isnan(q90) else round(float(q90), 1),
+                "expectancy": round(float(model.life_expectancy(S, e["age"])[0]), 1),
+            }
+        examples.append(entry)
+        n = entry["neural"]
+        print(f"  {entry['label']:>11} (born {entry['born']}): neural median {n['median']} "
+              f"[10-90%: {n['p10']}-{n['p90']}], Cox median {entry['cox']['median']}")
 
     write_json("model_neural", {
-        "architecture": f"MLP {len(model.FEATURES)} -> {nn_model.hidden} -> {nn_model.hidden} -> {neural.N_BINS} yearly hazards",
+        "architecture": f"MLP {len(model.FEATURES)} -> {nn_model.hidden} -> {nn_model.hidden} "
+                        f"-> {model.N_BINS} hazards (one per year of age {model.AGE_MIN}-{model.AGE_MAX - 1})",
         "device": neural.DEVICE,
         "epochs": nn_model.epochs_run,
-        "history": [[round(a, 5), round(b, 5)] for a, b in nn_model.history],
         "results": {k: {m: round(v, 4) for m, v in r.items()} for k, r in results.items()},
-        "curve_years": [0] + YEARS.tolist(),
-        "curves": curves,
+        "current_year": CURRENT_YEAR,
+        "income_ratio": round(ipr, 2),
+        "age_max": model.AGE_MAX,
+        "examples": examples,
     })
 
 
