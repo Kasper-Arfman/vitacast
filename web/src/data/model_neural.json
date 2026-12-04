@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-04T16:36:57+00:00",
+    "generated_at": "2026-12-04T16:41:28+00:00",
     "test_mode": true
   },
   "architecture": "MLP 3 -> 32 -> 32 -> 120 hazards (one per year of age 0-119)",

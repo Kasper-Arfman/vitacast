@@ -19,8 +19,8 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
     <div class="field">
       <label for="birth">Year of birth</label>
       <div class="row">
-        <input id="birth-slider" type="range" min={birthMin} max={birthMax} value="1986" />
-        <input id="birth" type="number" min={birthMin} max={birthMax} value="1986" />
+        <input id="birth-slider" type="range" min={birthMin} max={birthMax} value="1998" />
+        <input id="birth" type="number" min={birthMin} max={birthMax} value="1998" />
       </div>
       <span id="age-label" class="hint"></span>
     </div>
@@ -97,7 +97,7 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
 
   function readPerson(): { person: Person; birth: number } {
     const lo = d.current_year - 100, hi = d.current_year;
-    const birth = Math.min(Math.max(Math.round(+birthInput.value || 1986), lo), hi);
+    const birth = Math.min(Math.max(Math.round(+birthInput.value || 1998), lo), hi);
     birthSlider.value = birthInput.value = String(birth);
     const income = incomeInput.value.trim() === "" ? undefined
       : Math.min(Math.max(+incomeInput.value, 0), 5);

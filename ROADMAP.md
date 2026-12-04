@@ -32,7 +32,8 @@ Original draft: [TODO.md](TODO.md).
 - [x] Download single-age life tables 1950-2023 by location & sex (~400 MB raw, 167 MB Parquet)
 - [x] `region` column on participants (WPP spelling; NHANES = United States of America)
 - [x] Explore: second table `life_expectancy` (553 locations), location filter
-- [ ] External check (see CONCERNS.md): age-only NHANES model vs the UN US life table
+- [x] External check (see CONCERNS.md): NHANES-only network vs UN US period life tables 2000/2010/2019 + closest-country ranking. Finding: US-like (rank 2-25 of 237), good in 2010, but no time trend learned (too optimistic 2000, pessimistic 2019)
+- [ ] Survey weights (NHANES over-samples groups): use in training + population averaging, re-run external check
 - [ ] Train the network on life tables + NHANES together (life-table cells = deaths/exposure; needs missing-input handling for income; choose weighting)
 
 ## Phase 5 — Stronger models

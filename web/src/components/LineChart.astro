@@ -7,10 +7,11 @@ interface Props {
   xLabel?: string;
   yLabel?: string;
   yMax?: number;
+  yMin?: number;
   yFormat?: (v: number) => string;
   height?: number;
 }
-const { x, lines, title, xLabel, yLabel, yMax = 1, height = 320,
+const { x, lines, title, xLabel, yLabel, yMax = 1, yMin = 0, height = 320,
         yFormat = (v: number) => `${Math.round(v * 100)}%` } = Astro.props;
 
 const width = 720;
@@ -18,11 +19,12 @@ const m = { top: 16, right: 110, bottom: 40, left: 52 };
 const innerW = width - m.left - m.right;
 const innerH = height - m.top - m.bottom;
 const xMax = Math.max(...x);
-const sx = (v: number) => (v / xMax) * innerW;
-const sy = (v: number) => innerH - (v / yMax) * innerH;
-const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax);
-const xStep = xMax > 10 ? 5 : 1;
-const xTicks = Array.from({ length: Math.floor(xMax / xStep) + 1 }, (_, i) => i * xStep);
+const xMin = Math.min(...x);
+const sx = (v: number) => ((v - xMin) / (xMax - xMin)) * innerW;
+const sy = (v: number) => innerH - ((v - yMin) / (yMax - yMin)) * innerH;
+const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + f * (yMax - yMin));
+const xStep = xMax - xMin > 40 ? 10 : xMax - xMin > 10 ? 5 : 1;
+const xTicks = Array.from({ length: Math.floor((xMax - xMin) / xStep) + 1 }, (_, i) => xMin + i * xStep);
 const path = (ys: number[]) => ys.map((v, i) => `${i ? "L" : "M"}${sx(x[i]).toFixed(1)},${sy(v).toFixed(1)}`).join("");
 ---
 

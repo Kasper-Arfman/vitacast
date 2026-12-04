@@ -19,6 +19,7 @@ import train_neural
 import validate_models
 import export_predictor
 import export_life_tables
+import validate_external
 
 from vitacast import config, dataset
 
@@ -29,6 +30,7 @@ STEPS = [
     ("2a  baseline Cox model", train_baseline.main),
     ("2b  neural network", train_neural.main),
     ("3a  validation", validate_models.main),
+    ("4b  external check vs UN", validate_external.main),
     ("P1  predictor for website", export_predictor.main),
 ]
 

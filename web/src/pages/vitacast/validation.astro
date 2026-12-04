@@ -3,6 +3,18 @@ import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import CalibrationPlot from "../../components/CalibrationPlot.astro";
 import LineChart from "../../components/LineChart.astro";
 import v from "../../data/validation.json";
+import ext from "../../data/external.json";
+
+// External check: log10 of the yearly death probability, ages 0-100 (UN tables stop at 100)
+const extAges = Array.from({ length: 101 }, (_, i) => i);
+const log10 = (q: number | null) => Math.log10(Math.max(q ?? 1e-4, 1e-4));
+const pctLog = (t: number) => { const p = 100 * 10 ** t; return `${p < 1 ? p.toFixed(p < 0.1 ? 2 : 1) : p.toFixed(0)}%`; };
+const extLast = ext.results.filter((r) => r.year === ext.years[ext.years.length - 1]);
+const extLines = (r: (typeof ext.results)[number]) => [
+  { label: "UN life table", y: extAges.map((a) => log10(r.qx_un[a])), color: "#e07a2e" },
+  { label: "Neural net", y: extAges.map((a) => log10(r.qx_model[a])), color: "#13294d" },
+  { label: "NHANES table", y: extAges.map((a) => log10(r.qx_nhanes[a])), color: "#9a9a9a", dashed: true },
+];
 
 const COLORS: Record<string, string> = {
   "Cox": "#e07a2e", "Neural network": "#13294d", "Life table (age only)": "#9a9a9a",
@@ -84,6 +96,74 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
     </p>
   </div>
 
+  <h2>External check: does it reproduce official US death rates?</h2>
+  <p>
+    The models above are trained on NHANES alone. The UN's official life tables for the United
+    States are an independent yardstick: with only age and sex known, the network should reproduce
+    US death rates, and not those of, say, Uganda. Official tables are <em>period</em> tables (all
+    ages in one calendar year), so we ask the network the same: for year Y, the risk at age a for
+    someone born in Y − a, averaged over the training participants of that sex.
+  </p>
+
+  <div class="grid2">
+    {extLast.map((r) => (
+      <div class="card">
+        <LineChart x={extAges} lines={extLines(r)} yMin={-4} yMax={0} yFormat={pctLog}
+          xLabel="Age" yLabel="Risk of dying within the year (log)"
+          title={`${r.sex === "Female" ? "Women" : "Men"}, ${r.year}`} height={300} />
+      </div>
+    ))}
+  </div>
+  <p class="note">
+    Log scale: each step up is 10× the risk. NHANES only covers ages {ext.data_age_min}–{ext.data_age_max};
+    below that the model extrapolates, and the gap with the UN line in childhood (especially the first
+    year of life) shows what it cannot know without data on children.
+  </p>
+
+  <table class="summary">
+    <thead>
+      <tr><th>Year</th><th>Sex</th>
+        {ext.ex_ages.map((a) => <th>Remaining years at {a}<br /><span class="sub">model / UN</span></th>)}
+        <th>US rank among {ext.n_countries} countries</th></tr>
+    </thead>
+    <tbody>
+      {ext.results.map((r) => (
+        <tr>
+          <td>{r.year}</td><td>{r.sex}</td>
+          {ext.ex_ages.map((a) => {
+            const e = r.remaining_life_expectancy[String(a) as keyof typeof r.remaining_life_expectancy];
+            const diff = e.model - e.un;
+            return <td>{e.model.toFixed(1)} / {e.un.toFixed(1)}
+              <span class:list={["diff", Math.abs(diff) < 0.5 ? "good" : "off"]}>{diff > 0 ? "+" : ""}{diff.toFixed(1)}</span></td>;
+          })}
+          <td>{r.usa_rank}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="note">
+    Remaining life expectancy from each year's death rates (model vs UN); green: within half a year.
+    <b>US rank</b>: all {ext.n_countries} countries ranked by how close their death rates (ages
+    {ext.compare_ages[0]}–{ext.compare_ages[1]}) are to the model's; 1 = the US is the closest match.
+  </p>
+  <p>
+    <b>What this shows.</b> The model clearly describes a US-like population: the US is among the
+    closest countries, and its neighbours are other high- and upper-middle-income countries, never
+    e.g. Uganda. It matches 2010 well, but it is too optimistic for 2000 and slightly pessimistic for
+    2019: officially, US life expectancy rose over these years, while the model is nearly flat. With
+    only two survey cycles it has not yet learned how mortality changes over time. Possible further
+    causes: NHANES is not a simple random sample of the US (it deliberately over-samples some
+    groups), and the survey weights that correct for this are not used yet.
+  </p>
+  <details class="note">
+    <summary>Closest countries per year and sex</summary>
+    <ul>
+      {ext.results.map((r) => (
+        <li>{r.year} {r.sex}: {r.closest.slice(0, 6).map((c) => c.location).join(", ")}</li>
+      ))}
+    </ul>
+  </details>
+
   <p class="note">Generated {v.meta.generated_at}</p>
 </VitacastLayout>
 
@@ -92,6 +172,10 @@ const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
   .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
   .summary th { color: #13294d; }
   .summary .best { font-weight: 700; color: #3a8f6b; }
+  .summary .sub { font-weight: 400; font-size: 0.8em; color: #888; }
+  .diff { font-size: 0.8em; margin-left: 6px; }
+  .diff.good { color: #3a8f6b; }
+  .diff.off { color: #c94f6d; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 20px; }
 </style>
