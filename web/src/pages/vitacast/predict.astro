@@ -1,24 +1,50 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
-import p from "../../data/predict_age.json";
+import p from "../../data/predictor.json";
 
-const birthMin = p.current_year - p.age_max_input;
-const birthMax = p.current_year - p.age_min;
+const birthMin = p.current_year - 100;
+const birthMax = p.current_year;
+const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0);
 ---
 
 <VitacastLayout title="Predict">
   <h2>How long will you live?</h2>
   <p>
-    Enter the year you were born. For now that is all the model uses: everything else is unknown,
-    so the prediction is for a random person born that year who is alive today ({p.current_year}).
+    Fill in what you like. Only your year of birth is required; anything you leave empty is
+    treated as unknown and averaged out over people like those in the data.
     {p.meta.test_mode && <span class="badge">test mode</span>}
   </p>
 
-  <div class="card input">
-    <label for="birth">Year of birth</label>
-    <input id="birth-slider" type="range" min={birthMin} max={birthMax} value="1986" />
-    <input id="birth" type="number" min={birthMin} max={birthMax} value="1986" />
-    <span id="age-label" class="age"></span>
+  <div class="card form">
+    <div class="field">
+      <label for="birth">Year of birth</label>
+      <div class="row">
+        <input id="birth-slider" type="range" min={birthMin} max={birthMax} value="1986" />
+        <input id="birth" type="number" min={birthMin} max={birthMax} value="1986" />
+      </div>
+      <span id="age-label" class="hint"></span>
+    </div>
+
+    <div class="field">
+      <label for="sex">Sex <span class="opt">optional</span></label>
+      <select id="sex">
+        <option value="">Not provided</option>
+        <option value="Female">Female</option>
+        <option value="Male">Male</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="income">Household income vs. poverty line <span class="opt">optional</span></label>
+      <div class="row">
+        <input id="income" type="number" min="0" max="5" step="0.1" placeholder="Not provided" />
+        <button id="income-clear" type="button" class="link">clear</button>
+      </div>
+      <span class="hint">
+        Your household income divided by the poverty line for your household size: 1 = at the
+        poverty line, 2 = twice it. 5 means 5 or more (the data caps it there).
+      </span>
+    </div>
   </div>
 
   <div class="stats">
@@ -33,93 +59,129 @@ const birthMax = p.current_year - p.age_min;
   <div class="card"><div id="survival" class="chart"></div></div>
 
   <p class="note">
-    <b>How this is computed.</b> The neural network predicts the risk of dying in every year of age,
-    and takes your birth year as an input: birth year plus age gives the calendar year, so it can
-    learn how mortality changes over time and between generations. Your curve starts at the age you
-    are now (you are alive today). Sex and income are unknown, so we predict for all
-    {p.n_population.toLocaleString("en")} training participants as if they were born in your year,
-    and average: unknown things are averaged out, not guessed. The dashed line is a plain life table
-    (age only) as a cross-check.
+    <b>How this is computed.</b> The trained neural network runs in your browser: nothing you enter
+    is sent anywhere. It predicts the risk of dying in every year of age from your birth year, sex
+    and income. Birth year plus age gives the calendar year, so the model can learn how mortality
+    changes over time and between generations. Your curve starts at the age you are now. For every
+    input you leave empty we predict for all {nPopulation.toLocaleString("en")} training participants
+    (keeping only those of your sex if you gave it) and average: unknowns are averaged out, not
+    guessed. The dashed line is a plain life table (age only) as a cross-check.
   </p>
   <p class="note">
     <b>Limits.</b> Deaths in the data run from 1999 to 2019, so the model has seen little of how
     generations differ; it is not told that younger generations live longer, it must learn that from
-    data (more survey cycles will help). The data only covers ages {p.data_age_min} to
-    {p.data_age_max}: outside that range (shaded) the curve is extrapolated. Below
-    {p.data_age_min} this is a rough guess: it continues the adult trend and does not know that
-    infant mortality is higher than mortality at age 10. Statistical estimate, not medical advice.
+    data. The data covers ages {p.data_age_min} to {p.data_age_max}: outside that range (shaded) the
+    curve is extrapolated. Below {p.data_age_min} this is a rough guess that does not know infant
+    mortality is higher than at age 10. Statistical estimate, not medical advice.
   </p>
 </VitacastLayout>
 
 <script>
-  import data from "../../data/predict_age.json";
+  import data from "../../data/predictor.json";
   import { groupedBarChart } from "../../lib/barchart";
   import { lineChart } from "../../lib/linechart";
+  import { ageAtDeath, lifeExpectancy, predictSurvival, survivalFromHazard,
+           type PredictorData, type Person } from "../../lib/predictor";
 
-  type Summary = { survival: number[]; death_density: number[]; median: number | null;
-    p10: number | null; p90: number | null; expectancy: number };
-  const ages = data.ages as unknown as Record<string, { neural: Summary; life_table: Summary }>;
-  const X_MAX = 120; // fixed axis: ages 0-120
+  const d = data as unknown as PredictorData & typeof data;
+  const X_MAX = d.age_max;
   const XS = Array.from({ length: X_MAX + 1 }, (_, i) => i);
 
-  const $ = (id: string) => document.getElementById(id)!;
-  const slider = $("birth-slider") as HTMLInputElement;
-  const input = $("birth") as HTMLInputElement;
-  const fmt = (v: number | null) => (v === null ? `${data.age_max}+` : v.toFixed(0));
-
-  // Place a curve that starts at `age` on the fixed 0-120 axis: alive (1) before today.
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const birthSlider = $<HTMLInputElement>("birth-slider");
+  const birthInput = $<HTMLInputElement>("birth");
+  const sexInput = $<HTMLSelectElement>("sex");
+  const incomeInput = $<HTMLInputElement>("income");
+  const fmt = (v: number | null) => (v === null ? `${X_MAX}+` : v.toFixed(0));
   const onAxis = (age: number, s: number[]) => XS.map((a) => (a < age ? 1 : s[a - age] ?? 0));
 
-  function render(birth: number) {
-    const lo = data.current_year - data.age_max_input, hi = data.current_year - data.age_min;
-    birth = Math.min(Math.max(Math.round(birth), lo), hi);
-    slider.value = input.value = String(birth);
-    const age = data.current_year - birth;
-    $("age-label").textContent = `age ${age} in ${data.current_year}` +
-      (age < data.data_age_min ? " (extrapolated: no data on children yet)" : "");
-    const { neural: n, life_table: lt } = ages[String(age)];
+  function readPerson(): { person: Person; birth: number } {
+    const lo = d.current_year - 100, hi = d.current_year;
+    const birth = Math.min(Math.max(Math.round(+birthInput.value || 1986), lo), hi);
+    birthSlider.value = birthInput.value = String(birth);
+    const income = incomeInput.value.trim() === "" ? undefined
+      : Math.min(Math.max(+incomeInput.value, 0), 5);
+    return {
+      birth,
+      person: {
+        age: d.current_year - birth,
+        sex: (sexInput.value || undefined) as Person["sex"],
+        income: income !== undefined && Number.isFinite(income) ? income : undefined,
+      },
+    };
+  }
 
-    $("median").textContent = fmt(n.median);
-    $("range").textContent = `${fmt(n.p10)} – ${fmt(n.p90)}`;
-    $("expectancy").textContent = n.expectancy.toFixed(1);
-    const target = age < 90 ? 90 : Math.min(age + 5, data.age_max);
+  function render() {
+    const { person, birth } = readPerson();
+    const age = person.age;
+    const S = predictSurvival(d, person);
+    const lt = survivalFromHazard(d, d.life_table_hazard, age);
+    const [p10, median, p90] = [0.1, 0.5, 0.9].map((q) => ageAtDeath(S, age, q));
+
+    const given = [person.sex && person.sex.toLowerCase(),
+      person.income !== undefined && `income ${person.income}× poverty line`].filter(Boolean);
+    $("age-label").textContent = `age ${age} in ${d.current_year}` +
+      (age < d.data_age_min ? " (extrapolated: no data on children yet)" : "");
+
+    $("median").textContent = fmt(median);
+    $("range").textContent = `${fmt(p10)} – ${fmt(p90)}`;
+    $("expectancy").textContent = lifeExpectancy(S, age).toFixed(1);
+    const target = age < 90 ? 90 : Math.min(age + 5, X_MAX);
     $("reach-label").textContent = `chance to reach ${target}`;
-    $("reach").textContent = `${Math.round(100 * n.survival[target - age])}%`;
+    $("reach").textContent = `${Math.round(100 * S[target - age])}%`;
     $("explain").textContent =
-      `Of people born in ${birth} who are alive today, half die before age ${fmt(n.median)} ` +
-      `(around ${n.median === null ? "?" : Math.round(birth + n.median)}), half after. ` +
-      `10% die before ${fmt(n.p10)}, and 10% live past ${fmt(n.p90)}.`;
+      `Of people born in ${birth} who are alive today` +
+      (given.length ? ` (${given.join(", ")})` : "") +
+      `, half die before age ${fmt(median)}` +
+      (median === null ? "" : ` (around ${Math.round(birth + median)})`) +
+      `, half after. 10% die before ${fmt(p10)}, and 10% live past ${fmt(p90)}.`;
 
-    const markers = [
-      { x: age, label: "today" },
-      ...[n.p10, n.median, n.p90].flatMap((v, i) =>
-        v === null ? [] : [{ x: v, label: ["10%", "median", "90%"][i] }]),
-    ];
+    const markers = [{ x: age, label: "today" },
+      ...[p10, median, p90].flatMap((v, i) => (v === null ? [] : [{ x: v, label: ["10%", "median", "90%"][i] }]))];
 
-    const density = XS.slice(0, -1).map((a) => (a < age ? 0 : +(100 * (n.death_density[a - age] ?? 0)).toFixed(2)));
-    $("density").innerHTML = "<b>At what age will a person born this year die?</b>" + groupedBarChart(
+    const density = XS.slice(0, -1).map((a) =>
+      a < age ? 0 : +(100 * (S[a - age] - S[a - age + 1])).toFixed(2));
+    $("density").innerHTML = "<b>At what age will you die?</b>" + groupedBarChart(
       XS.slice(0, -1).map(String), [{ name: "Neural network", values: density }], 260) +
       '<p class="note">Bars: chance (in %) of dying at each age.</p>';
 
     $("survival").innerHTML = "<b>Chance of still being alive</b>" + lineChart(XS, [
-      { label: "Neural network", y: onAxis(age, n.survival), color: "#13294d" },
-      { label: "Life table (age only)", y: onAxis(age, lt.survival), color: "#9a9a9a", dashed: true },
+      { label: "Neural network", y: onAxis(age, S), color: "#13294d" },
+      { label: "Life table (age only)", y: onAxis(age, lt), color: "#9a9a9a", dashed: true },
     ], { xLabel: "Age", yLabel: "Probability still alive", markers,
-         shades: [{ from: 0, to: data.data_age_min, label: "extrapolated" },
-                  { from: data.data_age_max, to: X_MAX, label: "extrapolated" }] });
+         shades: [{ from: 0, to: d.data_age_min, label: "extrapolated" },
+                  { from: d.data_age_max, to: X_MAX, label: "extrapolated" }] });
   }
 
-  slider.addEventListener("input", () => render(+slider.value));
-  input.addEventListener("change", () => render(+input.value));
-  render(+input.value);
+  // A prediction takes ~0.1 s: recompute at most once per animation frame while dragging.
+  let pending = false;
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; render(); });
+  };
+  birthSlider.addEventListener("input", () => { birthInput.value = birthSlider.value; schedule(); });
+  birthInput.addEventListener("change", schedule);
+  sexInput.addEventListener("change", schedule);
+  incomeInput.addEventListener("input", schedule);
+  $("income-clear").addEventListener("click", () => { incomeInput.value = ""; schedule(); });
+  render();
 </script>
 
 <style>
-  .input { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .input label { font-weight: 600; color: #13294d; }
-  .input input[type="range"] { flex: 1; min-width: 200px; accent-color: #13294d; }
-  .input input[type="number"] { width: 80px; font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
-  .input .age { color: #666; min-width: 110px; }
+  .form { display: grid; gap: 18px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-weight: 600; color: #13294d; }
+  .opt { font-weight: 400; color: #888; font-size: 0.85em; margin-left: 6px; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .row input[type="range"] { flex: 1; min-width: 200px; accent-color: #13294d; }
+  input[type="number"], select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
+  #birth { width: 80px; }
+  #income { width: 140px; }
+  select { width: 180px; }
+  .hint { color: #777; font-size: 0.85em; }
+  button.link { border: none; background: none; color: #13294d; text-decoration: underline; padding: 0; font-weight: 400; }
+  button.link:hover { background: none; color: #2f5596; }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
   .stat { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 150px; }
   .stat b { display: block; font-size: 1.8em; color: #13294d; }
