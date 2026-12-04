@@ -2,6 +2,7 @@
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import LineChart from "../../components/LineChart.astro";
 import m from "../../data/model_baseline.json";
+import nn from "../../data/model_neural.json";
 
 const AGE_COLORS: Record<number, string> = { 40: "#3a8f6b", 60: "#e07a2e", 80: "#13294d" };
 const lines = m.curves.map((c) => ({
@@ -13,6 +14,13 @@ const fw = 560, rowH = 36, left = 250, plotW = fw - left - 20;
 const lo = 0.5, hi = 4;
 const fx = (v: number) => left + (Math.log(v / lo) / Math.log(hi / lo)) * plotW;
 const fh = m.hazard_ratios.length * rowH + 30;
+const nnLines = (sex: string) => nn.curves.filter((c) => c.sex === sex).flatMap((c) => [
+  { label: `${c.age} neural`, y: c.neural, color: AGE_COLORS[c.age] },
+  { label: `${c.age} Cox`, y: c.cox, color: AGE_COLORS[c.age], dashed: true },
+]);
+const models = Object.entries(nn.results);
+const best = (k: "cross_entropy_test" | "c_index_test", lowIsBest: boolean) =>
+  Math.min(...models.map(([, r]) => (lowIsBest ? 1 : -1) * r[k])) * (lowIsBest ? 1 : -1);
 const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
 ---
 
@@ -78,10 +86,49 @@ const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
     </p>
   </div>
 
+  <h2>Neural network vs Cox</h2>
+  <p>
+    The core model of this project: a neural network ({nn.architecture}) trained with
+    <em>cross-entropy</em>: for every person it is scored on how much probability it gave to what
+    actually happened (alive each year, death in the year it occurred). Same features, same
+    train/test split as Cox. Trained on {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
+  </p>
+  <table class="summary">
+    <thead><tr><th>Model</th><th>Cross-entropy (test) ↓</th><th>Cross-entropy (train)</th><th>C-index (test) ↑</th></tr></thead>
+    <tbody>
+      {models.map(([name, r]) => (
+        <tr>
+          <td>{name}</td>
+          <td class:list={{ best: r.cross_entropy_test === best("cross_entropy_test", true) }}>{r.cross_entropy_test}</td>
+          <td>{r.cross_entropy_train}</td>
+          <td class:list={{ best: r.c_index_test === best("c_index_test", false) }}>{r.c_index_test}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="note">
+    With only three features there is little for a neural network to discover, so matching Cox is
+    the goal here: it shows the pipeline and loss are correct. The network should pull ahead once
+    we add many features with interactions.
+  </p>
+
+  <div class="card">
+    <LineChart x={nn.curve_years} lines={nnLines("Female")} xLabel="Years after exam"
+      yLabel="Probability still alive" title="Women aged 40, 60, 80: neural (solid) vs Cox (dashed)" />
+  </div>
+  <div class="card">
+    <LineChart x={nn.curve_years} lines={nnLines("Male")} xLabel="Years after exam"
+      yLabel="Probability still alive" title="Men aged 40, 60, 80: neural (solid) vs Cox (dashed)" />
+  </div>
+
   <p class="note">Generated {m.meta.generated_at}</p>
 </VitacastLayout>
 
 <style>
+  .summary { border-collapse: collapse; margin: 8px 0; }
+  .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
+  .summary th { color: #13294d; }
+  .summary .best { font-weight: 700; color: #3a8f6b; }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
   .stat { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
   .stat b { display: block; font-size: 1.6em; color: #13294d; }

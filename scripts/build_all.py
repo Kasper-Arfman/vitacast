@@ -15,6 +15,7 @@ import time
 
 import export_participants  # scripts/ is on sys.path when this file is run directly
 import train_baseline
+import train_neural
 
 from vitacast import config, dataset
 
@@ -22,6 +23,7 @@ STEPS = [
     ("0   participant table", dataset.build),  # must run first: all steps read it
     ("1   explore table", export_participants.main),
     ("2a  baseline Cox model", train_baseline.main),
+    ("2b  neural network", train_neural.main),
 ]
 
 

@@ -4,3 +4,4 @@ duckdb>=1.0
 requests>=2.31
 lifelines>=0.29
 scikit-learn>=1.4
+torch>=2.4  # GPU build: pip install torch --index-url https://download.pytorch.org/whl/cu128

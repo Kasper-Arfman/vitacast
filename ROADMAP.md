@@ -18,6 +18,8 @@ Original draft: [TODO.md](TODO.md).
 ## Phase 2 — Baseline survival model
 - [x] Cox model on 3 features (age, sex, income-to-poverty ratio) + age-only benchmark
 - [x] First metrics: C-index; Model tab (hazard-ratio forest plot, survival curves)
+- [x] Neural survival network (PyTorch, yearly discrete-time hazards, cross-entropy loss) — the core model; Cox is the benchmark. Matches Cox on 3 features.
+- [ ] Later: maximum-entropy regularisation, loss = cross-entropy + T·KL(prediction ‖ population default), optionally with probe inputs (user's idea; deferred until the basics work)
 
 ## Phase 3 — Validation module
 - [ ] C-index, integrated Brier score, calibration at 5/10-year horizons
