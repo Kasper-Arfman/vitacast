@@ -1,0 +1,63 @@
+"""Download and load NHANES data files (SAS transport / .xpt format).
+
+NHANES runs in 2-year cycles. Each file name has a cycle suffix,
+e.g. DEMO_J = demographics for 2017-2018.
+"""
+
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+from vitacast import config
+
+BASE_URL = "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/{start_year}/DataFiles/{name}.xpt"
+
+# cycle label -> (start year used in the URL, file suffix)
+CYCLES = {
+    "2017-2018": (2017, "J"),
+}
+
+XPT_MAGIC = b"HEADER RECORD*******LIBRARY HEADER RECORD"
+
+
+def raw_path(component: str, cycle: str) -> Path:
+    _, suffix = CYCLES[cycle]
+    return config.RAW_DIR / "nhanes" / cycle / f"{component}_{suffix}.xpt"
+
+
+def download(component: str, cycle: str, force: bool = False) -> Path:
+    """Download one NHANES file (e.g. component='DEMO') if not already present."""
+    path = raw_path(component, cycle)
+    if path.exists() and not force:
+        print(f"[nhanes] cached: {path.name}")
+        return path
+
+    start_year, suffix = CYCLES[cycle]
+    url = BASE_URL.format(start_year=start_year, name=f"{component}_{suffix}")
+    print(f"[nhanes] downloading {url}")
+    resp = requests.get(url, timeout=120, headers={"User-Agent": "vitacast-research"})
+    resp.raise_for_status()
+
+    # CDC serves an HTML page with status 200 for bad URLs, so check the content.
+    if not resp.content.startswith(XPT_MAGIC):
+        raise ValueError(f"Not an XPT file (got {resp.headers.get('Content-Type')}): {url}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(resp.content)
+    print(f"[nhanes] saved {path} ({len(resp.content) / 1e6:.1f} MB)")
+    config.check_disk_budget()
+    return path
+
+
+def load(component: str, cycle: str) -> pd.DataFrame:
+    """Load an NHANES file as a DataFrame (downloading it if needed).
+
+    In TEST_MODE, returns a reproducible random sample of rows.
+    """
+    df = pd.read_sas(download(component, cycle), format="xport")
+    if "SEQN" in df.columns:
+        df["SEQN"] = df["SEQN"].astype("int64")  # participant ID
+    if config.TEST_MODE and len(df) > config.TEST_SAMPLE_SIZE:
+        df = df.sample(config.TEST_SAMPLE_SIZE, random_state=config.RANDOM_SEED)
+    return df
