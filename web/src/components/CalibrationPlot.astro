@@ -1,0 +1,63 @@
+---
+// Calibration plot: predicted vs observed risk per group, one series per model, static SVG.
+interface Props {
+  series: { name: string; color: string; points: { predicted: number; observed: number; n: number }[] }[];
+  title?: string;
+}
+const { series, title } = Astro.props;
+
+const size = 380;
+const m = { top: 12, right: 12, bottom: 44, left: 52 };
+const inner = size - m.left - m.right;
+const allVals = series.flatMap((s) => s.points.flatMap((p) => [p.predicted, p.observed]));
+const max = Math.min(1, Math.ceil(Math.max(...allVals, 0.05) * 10) / 10);
+const s = (v: number) => (v / max) * inner;
+const ticks = Array.from({ length: 6 }, (_, i) => +((i * max) / 5).toFixed(2));
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+---
+
+<figure>
+  {title && <figcaption>{title}</figcaption>}
+  <div class="legend">
+    {series.map((sr) => <span><i style={`background:${sr.color}`}></i>{sr.name}</span>)}
+  </div>
+  <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={title}>
+    <g transform={`translate(${m.left},${m.top})`}>
+      {ticks.map((t) => (
+        <g>
+          <line x1="0" x2={inner} y1={inner - s(t)} y2={inner - s(t)} class="grid" />
+          <line x1={s(t)} x2={s(t)} y1="0" y2={inner} class="grid" />
+          <text x="-6" y={inner - s(t)} class="tick" text-anchor="end" dominant-baseline="middle">{pct(t)}</text>
+          <text x={s(t)} y={inner + 16} class="tick" text-anchor="middle">{pct(t)}</text>
+        </g>
+      ))}
+      <line x1="0" y1={inner} x2={inner} y2="0" class="diag" />
+      <text x={inner / 2} y={inner + 36} class="axis" text-anchor="middle">Predicted risk of death</text>
+      <text transform={`translate(-40,${inner / 2}) rotate(-90)`} class="axis" text-anchor="middle">Observed (Kaplan–Meier)</text>
+      {series.map((sr) => (
+        <g>
+          <polyline fill="none" stroke={sr.color} stroke-width="1.5" opacity="0.6"
+            points={sr.points.map((p) => `${s(p.predicted)},${inner - s(p.observed)}`).join(" ")} />
+          {sr.points.map((p) => (
+            <circle cx={s(p.predicted)} cy={inner - s(p.observed)} r="4" fill={sr.color}>
+              <title>{sr.name}: predicted {pct(p.predicted)}, observed {pct(p.observed)} (n = {p.n})</title>
+            </circle>
+          ))}
+        </g>
+      ))}
+    </g>
+  </svg>
+</figure>
+
+<style>
+  figure { margin: 0; }
+  figcaption { font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.85em; color: #444; margin: 2px 0 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+  svg { width: 100%; max-width: 380px; height: auto; display: block; }
+  .grid { stroke: #eee; }
+  .diag { stroke: #999; stroke-dasharray: 4 3; }
+  .tick { font-size: 11px; fill: #666; }
+  .axis { font-size: 12px; fill: #333; }
+  circle:hover { r: 6; }
+</style>

@@ -1,0 +1,95 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import CalibrationPlot from "../../components/CalibrationPlot.astro";
+import LineChart from "../../components/LineChart.astro";
+import v from "../../data/validation.json";
+
+const COLORS: Record<string, string> = {
+  "Cox": "#e07a2e", "Neural network": "#13294d", "Population average (no skill)": "#9a9a9a",
+};
+const color = (name: string) => COLORS[name] ?? "#666";
+const calSeries = (year: number) => v.models.map((mod) => ({
+  name: mod.name, color: color(mod.name),
+  points: mod.calibration[String(year) as keyof typeof mod.calibration],
+}));
+const bestIbs = Math.min(...v.models.map((mod) => mod.integrated_brier));
+---
+
+<VitacastLayout title="Validation">
+  <h2>How good are the predictions?</h2>
+  <p>
+    All scores are measured on the <strong>test set</strong>: {v.n_test.toLocaleString("en")}
+    people ({v.deaths_test} deaths) that no model saw during training. As a reference we include a
+    model with no skill: it gives everyone the same, population-average survival curve.
+    {v.meta.test_mode && <span class="badge">test mode</span>}
+  </p>
+
+  <table class="summary">
+    <thead>
+      <tr><th>Model</th><th>Integrated Brier ↓</th>
+        {v.calibration_years.map((y) => <th>{y}-year calibration error ↓</th>)}</tr>
+    </thead>
+    <tbody>
+      {v.models.map((mod) => (
+        <tr>
+          <td><i class="dot" style={`background:${color(mod.name)}`}></i>{mod.name}</td>
+          <td class:list={{ best: mod.integrated_brier === bestIbs }}>{mod.integrated_brier}</td>
+          {v.calibration_years.map((y) => (
+            <td>{(100 * mod.calibration_error[String(y) as keyof typeof mod.calibration_error]).toFixed(1)} pp</td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <p class="note">
+    <b>Brier score</b>: the squared error of the predicted probability of being alive, averaged over
+    years 1–{v.brier_years[v.brier_years.length - 1]} (people whose follow-up ended early are
+    corrected for). <b>Calibration error</b>: average gap between predicted and observed risk, in
+    percentage points.
+  </p>
+
+  <h2>Calibration: does "20% risk" mean 20% die?</h2>
+  <p>
+    Test participants are sorted into 10 equal groups by predicted risk. Each dot compares a group's
+    average predicted risk with the share that actually died (Kaplan–Meier, which uses people whose
+    follow-up ended early for as long as they were observed). A perfectly calibrated model lies on
+    the dashed diagonal. Below the line = the model is too pessimistic; above = too optimistic.
+  </p>
+  <div class="grid2">
+    {v.calibration_years.map((y) => (
+      <div class="card"><CalibrationPlot series={calSeries(y)} title={`Death within ${y} years`} /></div>
+    ))}
+  </div>
+  <p class="note">
+    Note the no-skill model: it predicts the same risk for everyone, so all its dots sit at one
+    predicted value. It is right on average, but cannot tell people apart. Good calibration alone is
+    not enough; a model must also <em>discriminate</em>, which the Brier score and C-index capture.
+    Each group has about {Math.round(v.n_test / 10)} people, so differences of a few percentage
+    points are within noise.
+  </p>
+
+  <div class="card">
+    <LineChart
+      x={v.brier_years}
+      lines={v.models.map((mod) => ({ label: mod.name.split(" (")[0], y: mod.brier, color: color(mod.name) }))}
+      yMax={0.2} yFormat={(n: number) => n.toFixed(2)}
+      xLabel="Years after exam" yLabel="Brier score (lower = better)"
+      title="Prediction error over time"
+    />
+    <p class="note">
+      Error grows with the horizon: predicting 15 years ahead is harder than 1 year ahead. The gap
+      between the models and the grey no-skill line is what the features (age, sex, income) buy us.
+    </p>
+  </div>
+
+  <p class="note">Generated {v.meta.generated_at}</p>
+</VitacastLayout>
+
+<style>
+  .summary { border-collapse: collapse; margin: 8px 0; }
+  .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
+  .summary th { color: #13294d; }
+  .summary .best { font-weight: 700; color: #3a8f6b; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 20px; }
+</style>

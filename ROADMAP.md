@@ -22,7 +22,7 @@ Original draft: [TODO.md](TODO.md).
 - [ ] Later: maximum-entropy regularisation, loss = cross-entropy + T·KL(prediction ‖ population default), optionally with probe inputs (user's idea; deferred until the basics work)
 
 ## Phase 3 — Validation module
-- [ ] C-index, integrated Brier score, calibration at 5/10-year horizons
+- [x] C-index, integrated Brier score (IPCW), calibration at 5/10-year horizons; no-skill reference; Validation tab
 
 ## Phase 4 — Scale NHANES
 - [ ] More cycles, more features, missing-data strategy

@@ -1,0 +1,424 @@
+{
+  "meta": {
+    "generated_at": "2026-12-04T16:05:44+00:00",
+    "test_mode": true
+  },
+  "calibration_years": [
+    5,
+    10
+  ],
+  "brier_years": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "models": [
+    {
+      "name": "Cox",
+      "integrated_brier": 0.0696,
+      "brier": [
+        0.0096,
+        0.0161,
+        0.0319,
+        0.044,
+        0.0606,
+        0.0714,
+        0.0733,
+        0.0793,
+        0.0859,
+        0.0897,
+        0.0903,
+        0.0922,
+        0.0947,
+        0.1016,
+        0.1033
+      ],
+      "calibration": {
+        "5": [
+          {
+            "predicted": 0.0015,
+            "observed": 0.0,
+            "n": 173
+          },
+          {
+            "predicted": 0.0025,
+            "observed": 0.0,
+            "n": 173
+          },
+          {
+            "predicted": 0.0044,
+            "observed": 0.0058,
+            "n": 172
+          },
+          {
+            "predicted": 0.008,
+            "observed": 0.0133,
+            "n": 173
+          },
+          {
+            "predicted": 0.0144,
+            "observed": 0.0078,
+            "n": 173
+          },
+          {
+            "predicted": 0.0258,
+            "observed": 0.0507,
+            "n": 172
+          },
+          {
+            "predicted": 0.0479,
+            "observed": 0.0998,
+            "n": 173
+          },
+          {
+            "predicted": 0.0816,
+            "observed": 0.1148,
+            "n": 172
+          },
+          {
+            "predicted": 0.1446,
+            "observed": 0.2069,
+            "n": 173
+          },
+          {
+            "predicted": 0.2886,
+            "observed": 0.2541,
+            "n": 173
+          }
+        ],
+        "10": [
+          {
+            "predicted": 0.0043,
+            "observed": 0.0,
+            "n": 173
+          },
+          {
+            "predicted": 0.0068,
+            "observed": 0.0225,
+            "n": 173
+          },
+          {
+            "predicted": 0.0121,
+            "observed": 0.0058,
+            "n": 172
+          },
+          {
+            "predicted": 0.0221,
+            "observed": 0.04,
+            "n": 173
+          },
+          {
+            "predicted": 0.0391,
+            "observed": 0.0204,
+            "n": 173
+          },
+          {
+            "predicted": 0.0696,
+            "observed": 0.1065,
+            "n": 172
+          },
+          {
+            "predicted": 0.1266,
+            "observed": 0.1629,
+            "n": 173
+          },
+          {
+            "predicted": 0.2091,
+            "observed": 0.2101,
+            "n": 172
+          },
+          {
+            "predicted": 0.3485,
+            "observed": 0.3831,
+            "n": 173
+          },
+          {
+            "predicted": 0.6038,
+            "observed": 0.6142,
+            "n": 173
+          }
+        ]
+      },
+      "calibration_error": {
+        "5": 0.0224,
+        "10": 0.0182
+      }
+    },
+    {
+      "name": "Neural network",
+      "integrated_brier": 0.0696,
+      "brier": [
+        0.0096,
+        0.0159,
+        0.0319,
+        0.0439,
+        0.0611,
+        0.0721,
+        0.0729,
+        0.079,
+        0.0855,
+        0.0895,
+        0.0901,
+        0.0919,
+        0.0942,
+        0.1024,
+        0.1039
+      ],
+      "calibration": {
+        "5": [
+          {
+            "predicted": 0.001,
+            "observed": 0.0,
+            "n": 173
+          },
+          {
+            "predicted": 0.0019,
+            "observed": 0.0058,
+            "n": 173
+          },
+          {
+            "predicted": 0.0032,
+            "observed": 0.0,
+            "n": 172
+          },
+          {
+            "predicted": 0.0052,
+            "observed": 0.0187,
+            "n": 173
+          },
+          {
+            "predicted": 0.0088,
+            "observed": 0.0074,
+            "n": 173
+          },
+          {
+            "predicted": 0.0168,
+            "observed": 0.0368,
+            "n": 172
+          },
+          {
+            "predicted": 0.037,
+            "observed": 0.0905,
+            "n": 173
+          },
+          {
+            "predicted": 0.0694,
+            "observed": 0.1804,
+            "n": 172
+          },
+          {
+            "predicted": 0.1243,
+            "observed": 0.1466,
+            "n": 173
+          },
+          {
+            "predicted": 0.2337,
+            "observed": 0.2641,
+            "n": 173
+          }
+        ],
+        "10": [
+          {
+            "predicted": 0.0048,
+            "observed": 0.0225,
+            "n": 173
+          },
+          {
+            "predicted": 0.0082,
+            "observed": 0.0058,
+            "n": 173
+          },
+          {
+            "predicted": 0.0123,
+            "observed": 0.0,
+            "n": 172
+          },
+          {
+            "predicted": 0.0187,
+            "observed": 0.0472,
+            "n": 173
+          },
+          {
+            "predicted": 0.03,
+            "observed": 0.0075,
+            "n": 173
+          },
+          {
+            "predicted": 0.0561,
+            "observed": 0.0986,
+            "n": 172
+          },
+          {
+            "predicted": 0.1179,
+            "observed": 0.1859,
+            "n": 173
+          },
+          {
+            "predicted": 0.2108,
+            "observed": 0.2717,
+            "n": 172
+          },
+          {
+            "predicted": 0.3549,
+            "observed": 0.2505,
+            "n": 173
+          },
+          {
+            "predicted": 0.5986,
+            "observed": 0.6801,
+            "n": 173
+          }
+        ]
+      },
+      "calibration_error": {
+        "5": 0.026,
+        "10": 0.0441
+      }
+    },
+    {
+      "name": "Population average (no skill)",
+      "integrated_brier": 0.0969,
+      "brier": [
+        0.0098,
+        0.0163,
+        0.0338,
+        0.0476,
+        0.0677,
+        0.0847,
+        0.0895,
+        0.1004,
+        0.1138,
+        0.1285,
+        0.1361,
+        0.1436,
+        0.1525,
+        0.1618,
+        0.1675
+      ],
+      "calibration": {
+        "5": [
+          {
+            "predicted": 0.0601,
+            "observed": 0.023,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0656,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0585,
+            "n": 172
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0853,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.1047,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0629,
+            "n": 172
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0737,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0643,
+            "n": 172
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.1375,
+            "n": 173
+          },
+          {
+            "predicted": 0.0601,
+            "observed": 0.0633,
+            "n": 173
+          }
+        ],
+        "10": [
+          {
+            "predicted": 0.1357,
+            "observed": 0.1149,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.113,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1239,
+            "n": 172
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1416,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1754,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1245,
+            "n": 172
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1432,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1402,
+            "n": 172
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.2983,
+            "n": 173
+          },
+          {
+            "predicted": 0.1357,
+            "observed": 0.1597,
+            "n": 173
+          }
+        ]
+      },
+      "calibration_error": {
+        "5": 0.0215,
+        "10": 0.0311
+      }
+    }
+  ],
+  "n_test": 1727,
+  "deaths_test": 254
+}
