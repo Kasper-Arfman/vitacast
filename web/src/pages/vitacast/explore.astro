@@ -1,44 +1,32 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
-
-// Columns of participants.parquet that make sense as pivot dimensions.
-const dims = ["age_group", "sex", "ethnicity", "education", "died", "cause_of_death", "cycle"];
-const measures = [
-  { id: "count", label: "Participants", sql: "count(*)" },
-  { id: "deaths", label: "Deaths", sql: "sum(died::INT)" },
-  { id: "rate", label: "Death rate (%)", sql: "round(100 * avg(died::INT), 1)" },
-  { id: "age", label: "Mean age", sql: "round(avg(age), 1)" },
-  { id: "fu", label: "Mean follow-up (months)", sql: "round(avg(followup_months), 1)" },
-];
+import { TABLES } from "../../lib/exploreTables";
 ---
 
 <VitacastLayout title="Explore">
   <p>
-    Query the participant table directly in your browser (DuckDB-WASM). Pick rows, columns and a
-    measure, or edit the SQL yourself. The table is called <code>participants</code>.
+    Query the data directly in your browser (DuckDB-WASM). Pick a table, rows, columns and a
+    measure, or edit the SQL yourself. Tables: {TABLES.map((t, i) => (
+      <>{i > 0 && ", "}<code>{t.id}</code></>
+    ))}.
   </p>
 
   <div class="card">
     <div class="controls">
-      <label>Rows
-        <select id="rows">
-          {dims.map((d) => <option value={d} selected={d === "age_group"}>{d}</option>)}
+      <label>Table
+        <select id="table">
+          {TABLES.map((t) => <option value={t.id}>{t.label}</option>)}
         </select>
       </label>
-      <label>Columns
-        <select id="cols">
-          <option value="">(none)</option>
-          {dims.map((d) => <option value={d} selected={d === "cycle"}>{d}</option>)}
-        </select>
+      <label id="filter-wrap" hidden><span id="filter-label">Filter</span>
+        <select id="filter"></select>
       </label>
-      <label>Measure
-        <select id="measure">
-          {measures.map((m) => <option value={m.sql} selected={m.id === "count"}>{m.label}</option>)}
-        </select>
-      </label>
+      <label>Rows <select id="rows"></select></label>
+      <label>Columns <select id="cols"></select></label>
+      <label>Measure <select id="measure"></select></label>
     </div>
 
-    <textarea id="sql" rows="5" spellcheck="false"></textarea>
+    <textarea id="sql" rows="6" spellcheck="false"></textarea>
     <div class="actions">
       <button id="run" disabled>Loading database…</button>
       <span id="status" class="note"></span>
@@ -49,21 +37,22 @@ const measures = [
 
   <details class="note">
     <summary>Columns</summary>
-    <code>cycle, age, age_topcoded, age_group, sex, ethnicity, education, income_poverty_ratio, died,
-    followup_months, cause_of_death</code>. Empty cells (NULL) mean missing: e.g. education is
-    only asked of adults 20+, cause of death only exists for those who died.
-    The table contains adults only: NCHS does not link participants under 18 to death records.
+    {TABLES.map((t) => <p><b><code>{t.id}</code></b>: {t.description}</p>)}
   </details>
 </VitacastLayout>
 
 <script>
   import * as duckdb from "@duckdb/duckdb-wasm";
   import { groupedBarChart, esc } from "../../lib/barchart";
+  import { TABLES, type ExploreTable } from "../../lib/exploreTables";
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const tableSel = $<HTMLSelectElement>("table");
   const rows = $<HTMLSelectElement>("rows");
   const cols = $<HTMLSelectElement>("cols");
   const measure = $<HTMLSelectElement>("measure");
+  const filter = $<HTMLSelectElement>("filter");
+  const filterWrap = $<HTMLLabelElement>("filter-wrap");
   const sqlBox = $<HTMLTextAreaElement>("sql");
   const runBtn = $<HTMLButtonElement>("run");
   const status = $("status");
@@ -71,13 +60,18 @@ const measures = [
   const chart = $("chart");
 
   const label = (c: string) => `coalesce(${c}::VARCHAR, '(missing)')`;
+  const quote = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  const current = (): ExploreTable => TABLES.find((t) => t.id === tableSel.value)!;
+  const options = (items: { value: string; text: string }[], selected: string) =>
+    items.map((o) => `<option value="${esc(o.value)}"${o.value === selected ? " selected" : ""}>${esc(o.text)}</option>`).join("");
 
   function buildSql(): string {
-    const r = rows.value, c = cols.value, m = measure.value;
+    const t = current(), r = rows.value, c = cols.value, m = measure.value;
+    const where = t.filter && filter.value ? `\nWHERE ${t.filter.column} = ${quote(filter.value)}` : "";
     if (!c || c === r) {
-      return `SELECT ${label(r)} AS ${r}, ${m} AS value\nFROM participants\nGROUP BY 1\nORDER BY 1`;
+      return `SELECT ${label(r)} AS ${r}, ${m} AS value\nFROM ${t.id}${where}\nGROUP BY 1\nORDER BY 1`;
     }
-    return `PIVOT (SELECT *, ${label(r)} AS ${r}_, ${label(c)} AS ${c}_ FROM participants)\n` +
+    return `PIVOT (SELECT *, ${label(r)} AS ${r}_, ${label(c)} AS ${c}_ FROM ${t.id}${where})\n` +
       `ON ${c}_\nUSING ${m}\nGROUP BY ${r}_\nORDER BY 1`;
   }
 
@@ -95,7 +89,7 @@ const measures = [
     // Chart: first column = categories, every numeric column after it = one series.
     const [cat, ...rest] = fields;
     const numeric = rest.filter((f) => f.numeric);
-    chart.innerHTML = cat && numeric.length && data.length <= 60
+    chart.innerHTML = cat && numeric.length && data.length <= 120
       ? groupedBarChart(
           data.map((r: any) => String(r[cat.name] ?? "(missing)")),
           numeric.map((f) => ({ name: header(f.name), values: data.map((r: any) => toNum(r[f.name])) })))
@@ -114,18 +108,27 @@ const measures = [
     const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
     await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
     URL.revokeObjectURL(workerUrl);
-
-    const url = new URL("/vitacast/files/participants.parquet", location.href).href;
-    await db.registerFileURL("participants.parquet", url, duckdb.DuckDBDataProtocol.HTTP, false);
     const conn = await db.connect();
-    await conn.query("CREATE TABLE participants AS SELECT * FROM 'participants.parquet'");
-    const n = (await conn.query("SELECT count(*) AS n FROM participants")).toArray()[0].n;
+
+    const counts: Record<string, number> = {};
+    const filterValues: Record<string, string[]> = {};
+    for (const t of TABLES) {
+      const url = new URL(`/vitacast/files/${t.file}`, location.href).href;
+      await db.registerFileURL(t.file, url, duckdb.DuckDBDataProtocol.HTTP, false);
+      await conn.query(`CREATE TABLE ${t.id} AS SELECT * FROM '${t.file}'`);
+      counts[t.id] = Number((await conn.query(`SELECT count(*) AS n FROM ${t.id}`)).toArray()[0].n);
+      if (t.filter) {
+        const res = await conn.query(`SELECT DISTINCT ${t.filter.column} AS v FROM ${t.id} ORDER BY 1`);
+        filterValues[t.id] = res.toArray().map((r: any) => String(r.v));
+      }
+    }
 
     async function run() {
       const t0 = performance.now();
       try {
         render(await conn.query(sqlBox.value));
-        status.textContent = `${n} participants · query took ${(performance.now() - t0).toFixed(0)} ms`;
+        status.textContent = `${current().id}: ${counts[current().id].toLocaleString("en")} rows · ` +
+          `query took ${(performance.now() - t0).toFixed(0)} ms`;
       } catch (e) {
         result.innerHTML = "";
         chart.innerHTML = "";
@@ -134,14 +137,32 @@ const measures = [
     }
 
     const rebuild = () => { sqlBox.value = buildSql(); run(); };
-    [rows, cols, measure].forEach((el) => el.addEventListener("change", rebuild));
+
+    function selectTable() {
+      const t = current();
+      const dimOpts = t.dims.map((d) => ({ value: d, text: d }));
+      rows.innerHTML = options(dimOpts, t.defaults.rows);
+      cols.innerHTML = options([{ value: "", text: "(none)" }, ...dimOpts], t.defaults.cols);
+      measure.innerHTML = options(t.measures.map((m) => ({ value: m.sql, text: m.label })),
+        t.measures.find((m) => m.id === t.defaults.measure)!.sql);
+      filterWrap.hidden = !t.filter;
+      if (t.filter) {
+        $("filter-label").textContent = t.filter.label;
+        filter.innerHTML = options([{ value: "", text: "(all)" },
+          ...filterValues[t.id].map((v) => ({ value: v, text: v }))], t.filter.default);
+      }
+      rebuild();
+    }
+
+    tableSel.addEventListener("change", selectTable);
+    [rows, cols, measure, filter].forEach((el) => el.addEventListener("change", rebuild));
     runBtn.addEventListener("click", run);
     sqlBox.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run();
     });
     runBtn.disabled = false;
     runBtn.textContent = "Run (Ctrl+Enter)";
-    rebuild();
+    selectTable();
   }
 
   init().catch((e) => { status.textContent = `Failed to load database: ${e.message}`; });
@@ -150,13 +171,14 @@ const measures = [
 <style>
   .controls { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
   .controls label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.9em; color: #13294d; }
-  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 150px; }
+  .controls label[hidden] { display: none; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 150px; max-width: 280px; }
   textarea {
     width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace;
     font-size: 0.9em; padding: 8px; border: 1px solid #ccc; border-radius: 6px;
   }
   .actions { display: flex; gap: 12px; align-items: center; margin: 8px 0 16px; }
-  .result { overflow-x: auto; }
+  .result { overflow-x: auto; max-height: 520px; overflow-y: auto; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; margin-bottom: 12px; }
   .chart :global(.tick) { font-size: 12px; fill: #666; }
   .chart :global(.value) { font-size: 10px; fill: #333; }
@@ -165,7 +187,7 @@ const measures = [
   .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
   .result :global(table) { border-collapse: collapse; font-size: 0.9em; }
   .result :global(th), .result :global(td) { padding: 4px 12px; border-bottom: 1px solid #eee; text-align: right; }
-  .result :global(th) { background: #13294d; color: #fff; }
+  .result :global(th) { background: #13294d; color: #fff; position: sticky; top: 0; }
   .result :global(td:first-child), .result :global(th:first-child) { text-align: left; font-weight: 600; }
   .result :global(tbody tr:hover) { background: #eef1f6; }
 </style>

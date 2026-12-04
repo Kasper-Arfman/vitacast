@@ -17,18 +17,28 @@ import export_participants  # scripts/ is on sys.path when this file is run dire
 import train_baseline
 import train_neural
 import validate_models
-import predict_by_age
+import export_predictor
+import export_life_tables
 
 from vitacast import config, dataset
 
 STEPS = [
     ("0   participant table", dataset.build),  # must run first: all steps read it
     ("1   explore table", export_participants.main),
+    ("4a  UN life tables", export_life_tables.main),
     ("2a  baseline Cox model", train_baseline.main),
     ("2b  neural network", train_neural.main),
     ("3a  validation", validate_models.main),
-    ("P1  predictions by age", predict_by_age.main),
+    ("P1  predictor for website", export_predictor.main),
 ]
+
+
+def test_predictor() -> None:
+    """The in-browser network (web/src/lib/predictor.ts) must reproduce Python's predictions."""
+    node = shutil.which("node")
+    if node is None:
+        sys.exit("node not found: install Node.js to test the website predictor")
+    subprocess.run([node, "tests/predictor.test.ts"], cwd=config.WEB_DIR, check=True)
 
 
 def build_web() -> None:
@@ -52,6 +62,9 @@ def main() -> None:
         t0 = time.perf_counter()
         step()
         print(f"----- step {name} done in {time.perf_counter() - t0:.1f}s")
+
+    print("\n===== test: browser predictor matches Python =====")
+    test_predictor()
 
     if not args.no_web:
         print("\n===== website build =====")

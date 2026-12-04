@@ -28,6 +28,13 @@ Original draft: [TODO.md](TODO.md).
 ## Phase 4 — Scale NHANES
 - [ ] More cycles, more features, missing-data strategy
 
+## Phase 4a — World life tables (UN WPP 2024)
+- [x] Download single-age life tables 1950-2023 by location & sex (~400 MB raw, 167 MB Parquet)
+- [x] `region` column on participants (WPP spelling; NHANES = United States of America)
+- [x] Explore: second table `life_expectancy` (553 locations), location filter
+- [ ] External check (see CONCERNS.md): age-only NHANES model vs the UN US life table
+- [ ] Train the network on life tables + NHANES together (life-table cells = deaths/exposure; needs missing-input handling for income; choose weighting)
+
 ## Phase 5 — Stronger models
 - [ ] Gradient-boosted / neural survival models vs. baseline
 

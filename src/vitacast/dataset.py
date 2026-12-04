@@ -22,6 +22,8 @@ EDUCATION = {  # DMDEDUC2, adults 20+
 # NHANES top-codes age: everyone at or above the cap is recorded AS the cap. Their true age
 # is unknown, so they are flagged (age_topcoded) and left out of survival modelling.
 AGE_TOPCODE = {"1999-2000": 85, "2017-2018": 80}
+# Region of each source, spelled as in the UN WPP life tables so the sources can be matched.
+REGION_NHANES = "United States of America"
 AGE_BINS = [18, 30, 40, 50, 60, 70, 80, 200]
 AGE_LABELS = ["18-29", "30-39", "40-49", "50-59", "60-69", "70-79", "80+"]
 
@@ -36,6 +38,7 @@ def participants(cycle: str) -> pd.DataFrame:
 
     out = pd.DataFrame({
         "cycle": cycle,
+        "region": REGION_NHANES,
         "age": age.astype("int16"),
         "age_topcoded": age >= AGE_TOPCODE[cycle],  # True: real age is this value or older
         "age_group": pd.cut(age, AGE_BINS, right=False, labels=AGE_LABELS).astype(str),
