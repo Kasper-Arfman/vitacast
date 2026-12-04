@@ -13,17 +13,13 @@ import subprocess
 import sys
 import time
 
-import explore_demographics  # scripts/ is on sys.path when this file is run directly
-import explore_mortality
-import export_participants
+import export_participants  # scripts/ is on sys.path when this file is run directly
 
 from vitacast import config, dataset
 
 STEPS = [
     ("0   participant table", dataset.build),  # must run first: all steps read it
-    ("1a  demographics", explore_demographics.main),
-    ("1b  mortality", explore_mortality.main),
-    ("--  explore table", export_participants.main),
+    ("1   explore table", export_participants.main),
 ]
 
 
