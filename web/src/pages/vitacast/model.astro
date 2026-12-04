@@ -1,0 +1,99 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import LineChart from "../../components/LineChart.astro";
+import m from "../../data/model_baseline.json";
+
+const AGE_COLORS: Record<number, string> = { 40: "#3a8f6b", 60: "#e07a2e", 80: "#13294d" };
+const lines = m.curves.map((c) => ({
+  label: c.label, y: c.survival, color: AGE_COLORS[c.age], dashed: c.sex === "Male",
+}));
+
+// Forest plot of hazard ratios on a log scale
+const fw = 560, rowH = 36, left = 250, plotW = fw - left - 20;
+const lo = 0.5, hi = 4;
+const fx = (v: number) => left + (Math.log(v / lo) / Math.log(hi / lo)) * plotW;
+const fh = m.hazard_ratios.length * rowH + 30;
+const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
+---
+
+<VitacastLayout title="Model">
+  <h2>Baseline: Cox proportional hazards</h2>
+  <p>
+    A deliberately simple first model with three features: age, sex and income. It estimates how
+    each feature multiplies the risk of dying at any moment (the <em>hazard</em>).
+    {m.meta.test_mode && <span class="badge">test mode</span>}
+  </p>
+
+  <div class="stats">
+    <div class="stat"><b>{m.c_index.full_test}</b><span>C-index (test set)</span></div>
+    <div class="stat"><b>{m.c_index.age_only_test}</b><span>C-index, age only</span></div>
+    <div class="stat"><b>{m.n_train.toLocaleString("en")}</b><span>train ({m.deaths_train} deaths)</span></div>
+    <div class="stat"><b>{m.n_test.toLocaleString("en")}</b><span>test ({m.deaths_test} deaths)</span></div>
+  </div>
+  <p class="note">
+    C-index: for two random people, how often does the model correctly say who dies first?
+    0.5 = coin flip, 1 = perfect. Age alone already scores {m.c_index.age_only_test}: most of what
+    predicts death in the next 20 years is age. {m.n_dropped_missing.toLocaleString("en")}
+    participants with missing income are left out for now.
+  </p>
+
+  <div class="card">
+    <figure>
+      <figcaption>Hazard ratios (95% confidence interval)</figcaption>
+      <svg viewBox={`0 0 ${fw} ${fh}`} class="forest">
+        {[0.5, 1, 2, 4].map((t) => (
+          <g>
+            <line x1={fx(t)} x2={fx(t)} y1="0" y2={fh - 24} class={t === 1 ? "ref" : "grid"} />
+            <text x={fx(t)} y={fh - 8} class="tick" text-anchor="middle">{t}×</text>
+          </g>
+        ))}
+        {m.hazard_ratios.map((h, i) => {
+          const y = i * rowH + rowH / 2;
+          return (
+            <g>
+              <text x="0" y={y} class="label" dominant-baseline="middle">{h.feature}</text>
+              <line x1={fx(h.lo)} x2={fx(h.hi)} y1={y} y2={y} class="ci" />
+              <circle cx={fx(h.hr)} cy={y} r="5" class="dot">
+                <title>HR {h.hr} ({h.lo}–{h.hi}), p {fmtP(h.p)}</title>
+              </circle>
+              <text x={fx(h.hr)} y={y - 10} class="val" text-anchor="middle">{h.hr}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </figure>
+    <p class="note">
+      Above 1 = higher risk, below 1 = lower risk. Risk rises about
+      {m.hazard_ratios[0].hr}× per decade of age: it roughly doubles every 8 years
+      (the Gompertz law of mortality).
+    </p>
+  </div>
+
+  <div class="card">
+    <LineChart x={m.curve_years} lines={lines} xLabel="Years after exam"
+      yLabel="Probability still alive" title="Predicted survival for example people" />
+    <p class="note">
+      Solid = female, dashed = male. Income-to-poverty ratio fixed at the median
+      ({m.curves_income_ratio}). Curves stop at 20 years: the longest follow-up we have.
+    </p>
+  </div>
+
+  <p class="note">Generated {m.meta.generated_at}</p>
+</VitacastLayout>
+
+<style>
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+  .stat { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
+  .stat b { display: block; font-size: 1.6em; color: #13294d; }
+  .stat span { font-size: 0.85em; color: #666; }
+  figure { margin: 0; }
+  figcaption { font-weight: 600; margin-bottom: 6px; }
+  .forest { width: 100%; max-width: 560px; height: auto; display: block; }
+  .forest .grid { stroke: #e6e6e6; }
+  .forest .ref { stroke: #999; stroke-dasharray: 4 3; }
+  .forest .tick { font-size: 12px; fill: #666; }
+  .forest .label { font-size: 13px; fill: #222; }
+  .forest .ci { stroke: #13294d; stroke-width: 2; }
+  .forest .dot { fill: #13294d; }
+  .forest .val { font-size: 11px; fill: #13294d; font-weight: 600; }
+</style>

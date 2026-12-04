@@ -16,8 +16,8 @@ Original draft: [TODO.md](TODO.md).
 - [ ] Add a few features (questionnaires/exams) + missingness overview
 
 ## Phase 2 — Baseline survival model
-- [ ] Cox model on ~5 features
-- [ ] First metrics: C-index
+- [x] Cox model on 3 features (age, sex, income-to-poverty ratio) + age-only benchmark
+- [x] First metrics: C-index; Model tab (hazard-ratio forest plot, survival curves)
 
 ## Phase 3 — Validation module
 - [ ] C-index, integrated Brier score, calibration at 5/10-year horizons
