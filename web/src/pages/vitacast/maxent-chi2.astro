@@ -1,0 +1,196 @@
+---
+// Experiment (branch maxent-chi2): maximum entropy with a chi-squared fit to the pooled curve.
+// Data: web/src/data/maxent_chi2.json, written by scripts/experiment_maxent_chi2.py.
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import x from "../../data/maxent_chi2.json";
+
+// The criterion: error bars widened by the measured extra spread (dispersion), then the largest
+// alpha whose chi^2 is within one standard deviation of its expected value N: chi^2 <= N + sqrt(2N).
+const N = x.n_points, phi = x.dispersion;
+const limit = 1 + Math.sqrt(2 / N);  // on chi^2 / (phi N)
+const runs = [...x.runs].sort((a, b) => b.alpha - a.alpha);
+const chosen = runs.find((r) => r.chi2_per_point / phi <= limit) ?? runs[runs.length - 1];
+const fmtA = (a: number) => (a >= 1 ? a.toLocaleString("en") : String(a));
+const best = (vals: number[], dir: "low" | "high") => (dir === "low" ? Math.min(...vals) : Math.max(...vals));
+const all = [...runs, { ...x.reference, alpha: NaN }];
+const bestChi = best(all.map((r) => r.chi2_per_point), "low");
+const bestS = best(all.map((r) => r.entropy), "high");
+const bestCe = best(all.map((r) => r.ce_test), "low");
+const pct = (v: number) => `${+(100 * v).toPrecision(3)}%`;
+const table = [0, 1, 2, 5, 17, 30, 50, 80, 90, 100];
+---
+
+<VitacastLayout title="Max. entropy (χ²)">
+  <h2>Experiment: maximum entropy with a χ² fit to the pooled data</h2>
+  <p>
+    <span class="badge">experiment, branch maxent-chi2</span> Instead of scoring every person's
+    follow-up (cross-entropy), the network is fitted to the <b>Pooled</b> curve: all training
+    data together (the three surveys from 18, the CDC child deaths below 18, every source by its
+    true size), one observed death rate per year of age. Each point has a known confidence:
+    the counting (binomial) noise of its number of deaths. The CDC ages rest on millions of
+    births and are known very precisely; the ages around 100 rest on a handful of people. The
+    network minimises
+  </p>
+  <p class="formula">χ²/2 − α · S</p>
+  <p>
+    with χ² = Σ over ages of (deaths − exposure·h)² ÷ (exposure·h·(1 − h)), where h is the
+    network's risk of dying at that age, and S the entropy of the predicted age-at-death
+    distribution (mean over every starting age). A large α keeps the network as uncertain as
+    possible, a small α fits the data as closely as it can. <b>Step 1: age only</b>, the same task
+    as the pre-trained network, so the two compare directly. {N} data points (ages
+    {x.data_ages[0]}–{x.data_ages[1]}; older ages have fewer than 50 person-years).
+  </p>
+
+  <h3>Fit to the data</h3>
+  <div class="card picker">
+    <label for="alpha">α</label>
+    <select id="alpha">
+      {runs.map((r) => <option value={r.alpha} selected={r.alpha === chosen.alpha}>
+        {fmtA(r.alpha)}{r.alpha === chosen.alpha ? " (chosen: χ² = N)" : ""}</option>)}
+    </select>
+    <span id="alpha-note" class="hint"></span>
+  </div>
+  <div class="card"><div id="fit" class="chart" data-x={JSON.stringify(x)}></div></div>
+  <p class="note">
+    Risk of dying within the year by age (log scale). <b>Pooled</b> (solid): the data, with
+    ±2 standard deviations of counting noise (faint). <b>χ² network</b> (dashed): the network
+    fitted with the chosen α. <b>Pre-trained network</b> (dashed): the current age-only network,
+    trained on cross-entropy over every person and cell. Shaded: ages without data points.
+  </p>
+
+  <div class="card">
+    <table class="cmp">
+      <thead><tr><th>Age</th><th>Observed</th><th>χ² network (α = {fmtA(chosen.alpha)})</th><th>Pre-trained network</th></tr></thead>
+      <tbody>
+        {table.map((a) => (
+          <tr><td>{a}</td><td>{x.observed[a] === null ? "–" : pct(x.observed[a]!)}</td>
+            <td>{pct(chosen.hazard[a])}</td><td>{pct(x.reference.hazard[a])}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Every α</h3>
+  <div class="card">
+    <table class="cmp">
+      <thead><tr><th>Model</th><th>χ² / N ↓</th><th>χ² / (dispersion · N)</th><th>Entropy S ↑</th>
+        <th>Test cross-entropy ↓</th></tr></thead>
+      <tbody>
+        <tr class="ref"><td>{x.reference.label}</td>
+          <td class:list={{ best: x.reference.chi2_per_point === bestChi }}>{x.reference.chi2_per_point.toLocaleString("en")}</td>
+          <td>{(x.reference.chi2_per_point / phi).toFixed(1)}</td>
+          <td class:list={{ best: x.reference.entropy === bestS }}>{x.reference.entropy.toFixed(3)}</td>
+          <td class:list={{ best: x.reference.ce_test === bestCe }}>{x.reference.ce_test.toFixed(4)}</td></tr>
+        {runs.map((r) => (
+          <tr class:list={{ chosen: r.alpha === chosen.alpha }}>
+            <td>χ² network, α = {fmtA(r.alpha)}{r.alpha === chosen.alpha ? " ← chosen" : ""}</td>
+            <td class:list={{ best: r.chi2_per_point === bestChi }}>{r.chi2_per_point.toFixed(2)}</td>
+            <td>{(r.chi2_per_point / phi).toFixed(2)}</td>
+            <td class:list={{ best: r.entropy === bestS }}>{r.entropy.toFixed(3)}</td>
+            <td class:list={{ best: r.ce_test === bestCe }}>{r.ce_test.toFixed(4)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <div class="row">
+    <div class="card"><div id="chi2" class="chart"></div></div>
+    <div class="card"><div id="entropy" class="chart"></div></div>
+  </div>
+
+  <h3>What it shows</h3>
+  <ul>
+    <li><b>The current network misses the child ages badly</b>: at age 1 it predicts
+      {pct(x.reference.hazard[1])} where the data say {pct(x.observed[1]!)}. Cross-entropy barely
+      notices, but these points are so precise that χ² is
+      {x.reference.chi2_per_point.toLocaleString("en")}× what the noise allows. The χ² network
+      matches them.</li>
+    <li><b>It also predicts the test participants better</b> (test cross-entropy, adults), although
+      it never saw an individual person: only the pooled curve.</li>
+    <li><b>χ² never comes down to N</b>: the closest is {phi.toFixed(2)} × N. The pooled data vary about
+      {phi.toFixed(1)}× more than counting noise alone, plausible because the curve mixes sources and
+      decades that really differ (or the smooth network cannot follow every wiggle). The standard
+      remedy: widen the error bars by that factor (dispersion = {phi.toFixed(2)}).</li>
+    <li><b>Choosing α</b> (discrepancy principle): with the widened error bars, the largest α whose χ²
+      is within one standard deviation of its expected value N, i.e. χ² / (dispersion · N) ≤
+      1 + √(2/N) = {limit.toFixed(2)}. That is the most uncertain network that still fits the data
+      as well as the noise allows: α = {fmtA(chosen.alpha)}. Larger α buys more entropy only by
+      fitting the data worse than the noise explains.</li>
+    <li><b>Age only, so far.</b> This network sees only age. Next step: the same χ² over cells of age ×
+      sex × birth decade × income band, with the maximum-entropy term over the whole input space;
+      α then follows from χ² = N, so T no longer has to be guessed.</li>
+  </ul>
+  <p class="note">Optimisation: Adam, 4,000 full-batch steps per α, each α starting from the previous
+    one (large to small); some wobble between neighbouring α values means it is not fully
+    converged. Generated {x.meta.generated_at}.</p>
+</VitacastLayout>
+
+<script>
+  import { lineChart } from "../../lib/linechart";
+  import { POOLED_COLOR, COLORS, sig } from "../../lib/trainingReport";
+
+  const el = document.getElementById("fit")!;
+  const x = JSON.parse(el.dataset.x!);
+  const select = document.getElementById("alpha") as HTMLSelectElement;
+  const log = (v: number | null) => (v === null || v <= 0 ? null : Math.log10(v));
+  const pctLog = (v: number) => { const p = 10 ** v; return p >= 0.01 ? `${+(100 * p).toPrecision(2)}%` : `${sig(100 * p)}%`; };
+
+  function render() {
+    const run = x.runs.find((r: { alpha: number }) => r.alpha === +select.value);
+    document.getElementById("alpha-note")!.textContent =
+      `χ²/N ${run.chi2_per_point.toFixed(2)} · entropy ${run.entropy.toFixed(3)} · test cross-entropy ${run.ce_test.toFixed(4)}`;
+    const lines = [
+      { label: "Pooled ± 2 SD", y: x.lower.map(log), color: POOLED_COLOR, opacity: 0.35, legend: false },
+      { label: "upper", y: x.upper.map(log), color: POOLED_COLOR, opacity: 0.35, legend: false },
+      { label: "Pooled (data)", y: x.observed.map(log), color: POOLED_COLOR, connect: true },
+      { label: "Pre-trained network (cross-entropy)", y: x.reference.hazard.map(log), color: "#e07a2e", dashed: true },
+      { label: `χ² network (α = ${run.alpha})`, y: run.hazard.map(log), color: COLORS[0], dashed: true },
+    ];
+    const vals = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
+    const yMin = Math.floor(Math.max(Math.min(...vals), -5)), yMax = Math.ceil(Math.max(...vals));
+    el.innerHTML = "<b>Risk of dying within the year, by age</b>" + lineChart(x.ages,
+      lines.map((l) => ({ ...l, y: l.y.map((v: number | null) => (v === null ? null : Math.max(v, yMin))) })),
+      { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax, height: 380, yFormat: pctLog,
+        shades: [{ from: x.data_ages[1] + 1, to: x.ages[x.ages.length - 1], label: "no data" }] });
+  }
+  select.addEventListener("change", render);
+  render();
+
+  // Sweep charts: chi^2/N (log) and entropy against alpha (log axis)
+  const runs = [...x.runs].sort((a: { alpha: number }, b: { alpha: number }) => a.alpha - b.alpha);
+  const alphas = runs.map((r: { alpha: number }) => r.alpha);
+  const chi = runs.map((r: { chi2_per_point: number }) => Math.log10(r.chi2_per_point));
+  document.getElementById("chi2")!.innerHTML = "<b>χ² / N against α</b>" + lineChart(alphas,
+    [{ label: "χ² network", y: chi, color: COLORS[0] },
+     { label: "χ² = N (with widened error bars)", y: alphas.map(() => Math.log10(x.dispersion)), color: "#999", dashed: true }],
+    { xLabel: "α", yLabel: "χ² / N (log)", logX: true, height: 260,
+      yMin: Math.floor(Math.min(...chi, 0)), yMax: Math.ceil(Math.max(...chi)),
+      yFormat: (v: number) => sig(10 ** v) });
+  const ent = runs.map((r: { entropy: number }) => r.entropy);
+  const lo = Math.min(...ent, x.reference.entropy), hi = Math.max(...ent, x.reference.entropy);
+  document.getElementById("entropy")!.innerHTML = "<b>Entropy against α</b>" + lineChart(alphas,
+    [{ label: "χ² network", y: ent, color: COLORS[0] },
+     { label: "pre-trained network", y: alphas.map(() => x.reference.entropy), color: "#e07a2e", dashed: true }],
+    { xLabel: "α", yLabel: "Entropy S (nats)", logX: true, height: 260,
+      yMin: lo - 0.05 * (hi - lo), yMax: hi + 0.05 * (hi - lo), yFormat: (v: number) => v.toFixed(2) });
+</script>
+
+<style>
+  .formula { font-size: 1.15em; text-align: center; font-weight: 600; color: #13294d; }
+  .picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .picker label { font-weight: 600; color: #13294d; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 200px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+  .cmp { border-collapse: collapse; font-size: 0.9em; }
+  .cmp th, .cmp td { padding: 4px 10px; border-bottom: 1px solid #eee; text-align: right; white-space: nowrap; }
+  .cmp th:first-child, .cmp td:first-child { text-align: left; }
+  .cmp th { color: #13294d; }
+  .cmp .best { font-weight: 700; color: #3a8f6b; }
+  .cmp tr.chosen td { background: #f3f7fc; }
+  .cmp tr.ref td { color: #8a4b12; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+</style>

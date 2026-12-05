@@ -14,7 +14,8 @@ exactly as good as the noise in the data allows, and nothing more is believed.
 
 Step 1, age only (the same task as the pre-trained network, so the two compare directly): one
 point per age, an age-only network, alpha swept from large (prior dominates) to small.
-Touches no cache and no website file.
+Touches no network cache; writes web/src/data/maxent_chi2.json for the website tab
+Training > Max. entropy (chi^2).
 
 Run (from scripts/):  ..\\.venv\\Scripts\\python experiment_maxent_chi2.py
 """
@@ -26,6 +27,7 @@ import numpy as np
 import torch
 
 from vitacast import config, model, neural, pooled
+from vitacast.export import write_json
 
 import train_neural as tn
 from experiment_longer import data
@@ -104,6 +106,26 @@ def main():
     OUT.write_text(json.dumps({"ages": ages.tolist(), "observed": [None if np.isnan(v) else v for v in obs.tolist()],
                                "exposure": E.tolist(), "n_points": N, "reference": ref, "runs": rows}))
     print(f"wrote {OUT}")
+
+    # Website (branch maxent-chi2): Training > Max. entropy (chi^2) tab
+    clean = lambda a: [None if not np.isfinite(v) else round(float(v), 8) for v in a]
+    # Error bars: +-2 sigma of the observed rate (Poisson on the deaths; at 0 deaths, up to 3 / exposure)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        sd = np.where(D > 0, np.sqrt(D), 1.5) / E
+    phi = min(r["chi2_per_point"] for r in rows)  # extra spread beyond counting noise
+    write_json("maxent_chi2", {
+        "n_points": N, "data_ages": [int(ages[0]), int(ages[-1])], "dispersion": round(phi, 3),
+        "ages": model.AGES.tolist(),
+        "observed": clean(np.where(ok, obs, np.nan)),
+        "lower": clean(np.where(ok, np.maximum(obs - 2 * sd, 0), np.nan)),
+        "upper": clean(np.where(ok, obs + 2 * sd, np.nan)),
+        "exposure": clean(np.where(ok, E, np.nan)), "deaths": clean(np.where(ok, D, np.nan)),
+        "reference": {**{k: round(v, 5) for k, v in ref.items()}, "chi2_per_point": round(ref["chi2"] / N, 3),
+                      "label": "Pre-trained network (cross-entropy)",
+                      "hazard": np.round(H_pre.cpu().numpy().astype(float), 7).tolist()},
+        "runs": [{**{k: (round(v, 5) if isinstance(v, float) else v) for k, v in r.items() if k != "hazard"},
+                  "hazard": r["hazard"]} for r in rows],
+    })
 
 
 if __name__ == "__main__":
