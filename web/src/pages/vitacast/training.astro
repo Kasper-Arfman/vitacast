@@ -1,0 +1,113 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import TrainingReport from "../../components/TrainingReport.astro";
+import t from "../../data/training.json";
+---
+
+<VitacastLayout title="Training">
+  <h2>How did training go?</h2>
+  <p>
+    Each network is trained on all sources at once: the NHANES, NHIS and NHEFS surveys (adults)
+    and counted US deaths of children (CDC). The UN life tables are not trained on: they are the
+    test on the Validation tab. Every source steers the network equally, whatever its size (see
+    Pull below). Every network starts from the age-only network of the
+    <a href="/vitacast/pretraining/">Pre-training</a> tab, with every input effect at 0.
+    {t.meta.test_mode && <span class="badge">test mode</span>}
+  </p>
+
+  <div class="card picker">
+    <label for="model">Model</label>
+    <select id="model"></select>
+    <span id="model-note" class="hint"></span>
+  </div>
+
+  <h3>Fit to the data, by age</h3>
+  <div class="card"><div id="fit" class="chart"></div></div>
+  <p class="note">
+    Risk of dying within the year at each age (log scale). Solid lines are data (the UN included),
+    dashed lines the network. <b>NHANES, NHIS, NHEFS, CDC</b> (faint, one colour
+    each): what each source's data show (deaths ÷ person-years, or ÷ births for infants), with
+    the network's prediction for exactly the same people or cells as a faint dashed line in the
+    same colour (each person's own predicted risk at every age they were observed, weighted by
+    their time at that age; for the counted deaths, the cell's risk averaged over the income
+    levels, weighted by its size). <b>Pooled</b>: all training data in one curve (every source by
+    its true size; drawn across ages where no one died). <b>Network</b> (dark blue, dashed): the
+    network's prediction for all those people and cells together, to compare with Pooled. <b>UN</b> (red): the official US life tables
+    over the same calendar years, not trained on. Where data and network overlap, the network
+    reproduces the data. Training data only; on the training people the network can follow the
+    data more closely than on new people (see Validation › Overfitting).
+  </p>
+
+  <TrainingReport />
+</VitacastLayout>
+
+<script>
+  import { renderTraining, lossText, COLORS, sig, sourceLabel, sourceColor, DATA_OPACITY, POOLED_COLOR, UN_COLOR,
+    type Training } from "../../lib/trainingReport";
+  import { lineChart } from "../../lib/linechart";
+
+  type Pair = { observed: (number | null)[]; predicted: (number | null)[] };
+  type Fit = { ages: number[]; sources: Record<string, Pair>; pooled?: Pair; un?: (number | null)[] };
+  type Run = Training & { fit_by_age?: Fit };
+  // Every training*.json is one model's record (scripts/train_neural.py); standard first
+  const files = import.meta.glob<Run>("../../data/training*.json", { eager: true, import: "default" });
+  const runs = Object.entries(files)
+    // model id from the file name, as in lib/models.ts: training.json = "standard", training_<id>.json
+    .map(([file, t]) => ({ ...t, model_id: t.model_id ?? file.match(/training_(.+)\.json$/)?.[1] ?? "standard" }))
+    .sort((a, b) => (a.maxent_T ?? 0) - (b.maxent_T ?? 0));  // standard first, then by increasing T
+
+  function renderFit(f: Fit | undefined) {
+    const el = document.getElementById("fit")!;
+    if (!f) { el.innerHTML = '<p class="note">Not recorded for this run: rebuild to see it.</p>'; return; }
+    const log = (v: number | null) => (v === null || v <= 0 ? null : Math.log10(v));
+    // Same style as Pre-training. Convention: data solid (the UN too), network dashed. Per source
+    // (one colour each) data and network 65% transparent; all training data pooled, the network's
+    // prediction for it and the UN in full, the pooled network line drawn last, on top.
+    // Legend as on Pre-training: the sources, Pooled, UN, Network. The network's prediction per
+    // source is drawn faint in the source's colour (dashed) but not listed separately.
+    const src = Object.entries(f.sources);
+    const lines = [
+      ...src.map(([name, s], i) => ({ label: sourceLabel(name), y: s.observed.map(log),
+        color: sourceColor(name, i), opacity: DATA_OPACITY })),
+      ...src.map(([name, s], i) => ({ label: `${sourceLabel(name)}: network`, y: s.predicted.map(log),
+        color: sourceColor(name, i), dashed: true, opacity: DATA_OPACITY, legend: false })),
+      ...(f.pooled ? [{ label: "Pooled", y: f.pooled.observed.map(log), color: POOLED_COLOR, connect: true }] : []),
+      ...(f.un ? [{ label: "UN (not trained on)", y: f.un.map(log), color: UN_COLOR }] : []),
+      ...(f.pooled ? [{ label: "Network", y: f.pooled.predicted.map(log), color: COLORS[0], dashed: true, connect: true }] : []),
+    ];
+    const all = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
+    const yMin = Math.floor(Math.max(Math.min(...all), -5)), yMax = Math.ceil(Math.max(...all));
+    el.innerHTML = "<b>Risk of dying within the year, by age: data (solid) and network (dashed)</b>" + lineChart(
+      f.ages, lines.map((l) => ({ ...l, y: l.y.map((v) => (v === null ? null : Math.max(v, yMin))) })),
+      { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax, height: 380,
+        yFormat: (v: number) => { const p = 10 ** v; return p >= 0.01 ? `${+(100 * p).toPrecision(2)}%` : `${sig(100 * p)}%`; } });
+  }
+
+  const render = (t: Run) => {
+    document.getElementById("model-note")!.textContent = `loss = ${lossText(t)}`;
+    renderFit(t.fit_by_age);
+    renderTraining(t);
+  };
+  const select = document.getElementById("model") as HTMLSelectElement;
+  select.innerHTML = runs.map((t, i) => `<option value="${i}">${t.model ?? "Neural network"}</option>`).join("");
+  // Same model as chosen on the other tabs, if it is here
+  const chosen = localStorage.getItem("vitacast-model");
+  const idx = runs.findIndex((t) => t.model_id === chosen);
+  select.value = String(Math.max(idx, 0));
+  select.addEventListener("change", () => {
+    localStorage.setItem("vitacast-model", runs[+select.value].model_id);
+    render(runs[+select.value]);
+  });
+  render(runs[+select.value]);
+</script>
+
+<style>
+  .picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .picker label { font-weight: 600; color: #13294d; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 300px; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+</style>

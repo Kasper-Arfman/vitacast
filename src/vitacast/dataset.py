@@ -7,7 +7,7 @@ so only include columns that are fine to make public: no SEQN, no survey design 
 import pandas as pd
 
 from vitacast import config
-from vitacast.data import mortality, nhanes
+from vitacast.data import mortality, nhanes, nhanes3
 
 SEX = {1: "Male", 2: "Female"}
 # RIDRETH1 exists in every cycle (RIDRETH3, with a separate Asian group, only from 2011).
@@ -21,7 +21,7 @@ EDUCATION = {  # DMDEDUC2, adults 20+
 }
 # NHANES top-codes age: everyone at or above the cap is recorded AS the cap. Their true age
 # is unknown, so they are flagged (age_topcoded) and left out of survival modelling.
-AGE_TOPCODE = {"1999-2000": 85, "2017-2018": 80}
+AGE_TOPCODE = {c: 85 if int(c[:4]) < 2007 else 80 for c in nhanes.CYCLES}  # 85 until 2005-2006
 # Region of each source, spelled as in the UN WPP life tables so the sources can be matched.
 REGION_NHANES = "United States of America"
 AGE_BINS = [18, 30, 40, 50, 60, 70, 80, 200]
@@ -53,6 +53,40 @@ def participants(cycle: str) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+# NHANES III codes. Its "other" group also holds Hispanics who are not Mexican American.
+ETHNICITY_III = {1: "Non-Hispanic White", 2: "Non-Hispanic Black", 3: "Mexican American",
+                 4: "Other / multiracial"}
+
+
+def education_iii(years: pd.Series) -> pd.Series:
+    """Years of school (HFA8R) -> the continuous-NHANES categories (12 years = high school)."""
+    bins = [-1, 8, 11, 12, 15, 17]
+    labels = ["< 9th grade", "9-11th grade", "High school / GED", "Some college", "College graduate"]
+    return pd.cut(years.where(years <= 17), bins, labels=labels).astype(object)
+
+
+def participants_nhanes3() -> pd.DataFrame:
+    """NHANES III adults eligible for mortality linkage, same columns as participants()."""
+    df = nhanes3.load().merge(mortality.load("III"), on="SEQN", how="inner", validate="one_to_one")
+    df = df[(df["ELIGSTAT"] == 1) & df["PERMTH_EXM"].notna() & (df["HSAGEIR"] >= 18)]
+    age = df["HSAGEIR"]
+    out = pd.DataFrame({
+        "cycle": df["SDPPHASE"].map(nhanes3.PHASES),
+        "region": REGION_NHANES,
+        "age": age.astype("int16"),
+        "age_topcoded": age >= nhanes3.AGE_TOPCODE,
+        "age_group": pd.cut(age, AGE_BINS, right=False, labels=AGE_LABELS).astype(str),
+        "sex": df["HSSEX"].map(SEX),
+        "ethnicity": df["DMARETHN"].map(ETHNICITY_III),
+        "education": education_iii(df["HFA8R"]).where(age >= 20),  # as DMEDUC2: adults 20+
+        "income_poverty_ratio": df["DMPPIR"].round(2),
+        "died": df["MORTSTAT"].eq(1),
+        "followup_months": df["PERMTH_EXM"].astype("int16"),
+        "cause_of_death": df["UCOD_LEADING"].map(mortality.CAUSES),
+    })
+    return out.reset_index(drop=True)
+
+
 TABLE_PATH = config.PROCESSED_DIR / "participants.parquet"
 
 
@@ -60,7 +94,7 @@ def build() -> pd.DataFrame:
     """Build THE participant table (all cycles) and save it. In TEST_MODE: one random
     sample of TEST_SAMPLE_SIZE adults across all cycles. Every other step reads this file,
     so all analyses and website tabs use exactly the same people."""
-    df = pd.concat([participants(c) for c in nhanes.CYCLES], ignore_index=True)
+    df = pd.concat([participants_nhanes3()] + [participants(c) for c in nhanes.CYCLES], ignore_index=True)
     df = nhanes.test_sample(df).sort_values(["cycle", "age"]).reset_index(drop=True)
     TABLE_PATH.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(TABLE_PATH, index=False)

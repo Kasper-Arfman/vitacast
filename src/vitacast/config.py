@@ -2,7 +2,7 @@
 
 Override any setting with an environment variable, e.g.
     $env:VITACAST_DATA_DIR = "E:/vitacast-data"   (to move data to an external drive)
-    $env:VITACAST_TEST_MODE = "0"                 (to use the full dataset)
+    $env:VITACAST_TEST_MODE = "1"                 (small sample for fast iterations)
 """
 
 import os
@@ -16,7 +16,7 @@ RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 
 # Test mode: work with small subsets so iterations are fast.
-TEST_MODE = os.environ.get("VITACAST_TEST_MODE", "1") == "1"
+TEST_MODE = os.environ.get("VITACAST_TEST_MODE", "0") == "1"  # default: full data
 TEST_SAMPLE_SIZE = 10_000  # participants in the one shared test sample (all cycles together)
 
 # Disk budget for DATA_DIR, in GB. We warn when exceeding it.

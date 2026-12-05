@@ -4,7 +4,6 @@ import p from "../../data/predictor.json";
 
 const birthMin = p.current_year - 100;
 const birthMax = p.current_year;
-const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0);
 ---
 
 <VitacastLayout title="Predict">
@@ -16,6 +15,10 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
   </p>
 
   <div class="card form">
+    <div class="field">
+      <label for="model">Model</label>
+      <select id="model"></select>
+    </div>
     <div class="field">
       <label for="birth">Year of birth</label>
       <div class="row">
@@ -62,30 +65,43 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
     <b>How this is computed.</b> The trained neural network runs in your browser: nothing you enter
     is sent anywhere. It predicts the risk of dying in every year of age from your birth year, sex
     and income. Birth year plus age gives the calendar year, so the model can learn how mortality
-    changes over time and between generations. Your curve starts at the age you are now. For every
-    input you leave empty we predict for all {nPopulation.toLocaleString("en")} training participants
-    (keeping only those of your sex if you gave it) and average: unknowns are averaged out, not
-    guessed. The dashed line is a plain life table (age only) as a cross-check.
+    changes over time and between generations. Your curve starts at the age you are now. Without
+    a sex we average women and men, weighted by how many of each are in the data. Without an
+    income we predict at the 10 income deciles of the participants (from the poorest tenth to
+    the richest) and average the curves. The network is the dashed line.
+  </p>
+  <p class="note">
+    <b>Pooled</b> (solid grey) is not the UN: it is all training data in one life table, the
+    surveys from age 18 and the CDC counts of child deaths below that, all calendar years
+    ({p.data_years[0]}–{p.data_years[1]}) and both sexes together, by age only. It should not
+    overlap with the network, because it answers a different question. Pooled mixes people who
+    lived in different decades, and its death rate at each age is the average over those years.
+    The network predicts for your own birth year: when you reach a given age, mortality has
+    usually fallen further, so for recent birth years the network curve lies to the right of
+    Pooled (you live longer). The two come closest for people born around the middle of the
+    data. The network also uses your sex and income when you give them. The official UN tables
+    are compared on the Validation tab.
   </p>
   <p class="note">
     <b>Limits.</b> The model is not told that younger generations live longer: it learns how
-    mortality changed from the UN's US life tables ({p.life_table_years[0]}–{p.life_table_years[1]})
-    and extends that trend. Averages are over NHANES participants, who live at home (no nursing
-    homes), so they live slightly longer than the average American. Children are covered by the
-    life tables only (NHANES mortality data starts at 18). Beyond age {p.data_age_max} there is no
-    data at all: that part of the curve (shaded) is extrapolated. Statistical estimate, not medical
-    advice.
+    mortality changed from the NHANES, NHIS and NHEFS surveys, which cover calendar years
+    {p.data_years[0]}–{p.data_years[1]}, and extends that trend. The surveys describe adults who
+    live at home (no nursing homes), so they live slightly longer than the average American.
+    Children's risks come from counted US deaths (CDC, 1995–2019), without income. Beyond age
+    {p.data_age_max} there is no data, and that part of the curve (shaded) is extrapolated. The official UN life tables are not
+    used for training; they test the model on the Validation tab. Statistical estimate, not
+    medical advice.
   </p>
 </VitacastLayout>
 
 <script>
-  import data from "../../data/predictor.json";
+  import { modelSelect } from "../../lib/models";
   import { groupedBarChart } from "../../lib/barchart";
   import { lineChart } from "../../lib/linechart";
   import { ageAtDeath, lifeExpectancy, predictSurvival, survivalFromHazard,
            type PredictorData, type Person } from "../../lib/predictor";
 
-  const d = data as unknown as PredictorData & typeof data;
+  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }).data;
   const X_MAX = d.age_max;
   const XS = Array.from({ length: X_MAX + 1 }, (_, i) => i);
 
@@ -117,13 +133,18 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
     const { person, birth } = readPerson();
     const age = person.age;
     const S = predictSurvival(d, person);
-    const lt = survivalFromHazard(d, d.life_table_hazard, age);
+    // Reference: all training data pooled (older exports: the surveys' life table). It ends where
+    // the data end (null hazard, ~age 102): the line stops there instead of being extrapolated.
+    const ref = (d as { pooled_hazard?: (number | null)[] }).pooled_hazard ?? d.life_table_hazard;
+    const end = ref.findIndex((v) => v === null);  // first age without data (-1: none)
+    const lt = survivalFromHazard(d, ref.map((v) => v ?? 0), age);
+    const pooledY = onAxis(age, lt).map((v, a) => (end >= 0 && a > end ? null : v));
     const [p10, median, p90] = [0.1, 0.5, 0.9].map((q) => ageAtDeath(S, age, q));
 
     const given = [person.sex && person.sex.toLowerCase(),
       person.income !== undefined && `income ${person.income}× poverty line`].filter(Boolean);
     $("age-label").textContent = `age ${age} in ${d.current_year}` +
-      (age < d.data_age_min ? " (extrapolated: no data on children yet)" : "");
+      (age < d.data_age_min ? ` (extrapolated until ${d.data_age_min}: no data at younger ages)` : "");
 
     $("median").textContent = fmt(median);
     $("range").textContent = `${fmt(p10)} – ${fmt(p90)}`;
@@ -148,8 +169,9 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
       '<p class="note">Bars: chance (in %) of dying at each age.</p>';
 
     $("survival").innerHTML = "<b>Chance of still being alive</b>" + lineChart(XS, [
-      { label: "Neural network", y: onAxis(age, S), color: "#13294d" },
-      { label: "Life table (age only)", y: onAxis(age, lt), color: "#9a9a9a", dashed: true },
+      // Convention: data solid, model dashed (drawn last, on top)
+      { label: "Pooled (all training data)", y: pooledY, color: "#777" },
+      { label: "Neural network", y: onAxis(age, S), color: "#13294d", dashed: true },
     ], { xLabel: "Age", yLabel: "Probability still alive", markers,
          shades: [{ from: 0, to: d.data_age_min, label: "extrapolated" },
                   { from: d.data_age_max, to: X_MAX, label: "extrapolated" }] });
@@ -181,6 +203,7 @@ const nPopulation = p.population.count.reduce((a: number, b: number) => a + b, 0
   #birth { width: 80px; }
   #income { width: 140px; }
   select { width: 180px; }
+  #model { width: 320px; max-width: 100%; }
   .hint { color: #777; font-size: 0.85em; }
   button.link { border: none; background: none; color: #13294d; text-decoration: underline; padding: 0; font-weight: 400; }
   button.link:hover { background: none; color: #2f5596; }

@@ -5,13 +5,16 @@
 export interface PredictorData {
   current_year: number;
   age_min: number; age_max: number;
-  features: string[];                 // ["birth_decade", "male", "income_poverty_ratio", "income_known"]
+  features: string[];                 // ["birth_decade", "male", "income_poverty_ratio"]
   feature_mean: number[]; feature_std: number[];
   age_center: number; age_scale: number;
-  base_logit: number[];               // Gompertz start curve, one per age bin
+  base_logit: number[];               // fixed offset per age bin (0: no built-in age curve)
   layers: { W: number[][]; b: number[] }[];  // Linear layers; ReLU between them
-  population: { male: number[]; income: number[]; count: number[] };
+  sex_counts: number[];               // [women, men] in the training data: weights if sex unknown
+  income_deciles: number[];           // incomes averaged over if income unknown
 }
+
+const SEXES = ["Female", "Male"] as const;
 
 export interface Person {
   age: number;                // age today (whole years)
@@ -46,8 +49,9 @@ function hazards(d: PredictorData, x: number[]): Float64Array {
   return h;
 }
 
-/** Survival from `age` (inclusive, = 1) to age_max, averaging over the training population for
- *  every input that is not provided. */
+/** Survival from `age` (inclusive, = 1) to age_max. Sex not provided: women and men weighted by
+ *  their numbers in the training data. Income not provided: average of the survival curves at
+ *  the 10 income deciles of the training participants. */
 export function predictSurvival(d: PredictorData, p: Person): number[] {
   const birthDecade = (d.current_year - p.age) / 10;
   const k0 = p.age - d.age_min;
@@ -55,21 +59,96 @@ export function predictSurvival(d: PredictorData, p: Person): number[] {
   const total = new Float64Array(n);
   let weight = 0;
 
-  const { male, income, count } = d.population;
-  for (let r = 0; r < count.length; r++) {
-    if (p.sex !== undefined && male[r] !== (p.sex === "Male" ? 1 : 0)) continue;
-    const raw = [birthDecade, male[r], p.income ?? income[r], 1];  // population rows: income known
-    const x = raw.map((v, i) => (v - d.feature_mean[i]) / d.feature_std[i]);
-    const h = hazards(d, x);
-    let s = 1;
-    total[0] += count[r];
-    for (let k = 1; k < n; k++) {
-      s *= 1 - h[k0 + k - 1];
-      total[k] += count[r] * s;
+  const incomes = p.income === undefined ? d.income_deciles : [p.income];
+  for (let male = 0; male < 2; male++) {
+    if (p.sex !== undefined && p.sex !== SEXES[male]) continue;
+    const w = d.sex_counts[male] / incomes.length;
+    for (const income of incomes) {
+      const h = hazards(d, standardise(d, [birthDecade, male, income]));
+      let s = 1;
+      total[0] += w;
+      for (let k = 1; k < n; k++) {
+        s *= 1 - h[k0 + k - 1];
+        total[k] += w * s;
+      }
+      weight += w;
     }
-    weight += count[r];
   }
   return Array.from(total, (v) => v / weight);
+}
+
+const standardise = (d: PredictorData, raw: number[]) => raw.map((v, i) => (v - d.feature_mean[i]) / d.feature_std[i]);
+
+/** Expected age at death at `age` in calendar `year`, PERIOD style: every later age at that
+ *  year's risk (as official life tables do). Unknown income: yearly death probability averaged
+ *  over the income deciles. Unknown sex = average of women and men. */
+export function periodAgeAtDeath(d: PredictorData, p: Omit<Person, "age">, age: number, year: number): number {
+  const t = new Trends(d, p.income);
+  const sexes = p.sex ? [p.sex] : (["Female", "Male"] as const);
+  return sexes.reduce((s, sex) => s + t.period(sex, age, year), 0) / sexes.length;
+}
+
+/** Expected age at death at `age` in calendar `year`, COHORT style: follows this person's own
+ *  life, each later age at the risk of the year they reach it (so future improvements count,
+ *  as the model extrapolates them). Same conventions for unknown sex and income. */
+export function cohortAgeAtDeath(d: PredictorData, p: Omit<Person, "age">, age: number, year: number): number {
+  const t = new Trends(d, p.income);
+  const sexes = p.sex ? [p.sex] : (["Female", "Male"] as const);
+  return sexes.reduce((s, sex) => s + t.cohort(sex, age, year), 0) / sexes.length;
+}
+
+/** Period and cohort expected age at death for one sex, from hazard rows per birth year that are
+ *  computed once and cached (a page asks for many ages and years). Unknown income: the row is
+ *  the yearly death probability averaged over the income deciles (as a group's death rate). */
+export class Trends {
+  private rows = new Map<string, Float64Array>();
+  private d: PredictorData;
+  private income?: number;
+  constructor(d: PredictorData, income?: number) { this.d = d; this.income = income; }
+
+  /** Hazard per age bin for someone of this sex born in `birthYear`. */
+  private row(sex: "Female" | "Male", birthYear: number): Float64Array {
+    const key = `${sex}${birthYear}`;
+    let h = this.rows.get(key);
+    if (!h) {
+      const { d, income } = this;
+      const incomes = income === undefined ? d.income_deciles : [income];
+      const male = sex === "Male" ? 1 : 0;
+      const sum = new Float64Array(d.base_logit.length);
+      for (const inc of incomes) {
+        const hi = hazards(d, standardise(d, [birthYear / 10, male, inc]));
+        for (let k = 0; k < sum.length; k++) sum[k] += hi[k] / incomes.length;
+      }
+      h = sum;
+      this.rows.set(key, h);
+    }
+    return h;
+  }
+
+  private expected(age: number, hazardAtAge: (a: number) => number): number {
+    const d = this.d;
+    let s = 1, area = 0;
+    for (let k = age - d.age_min; k < d.base_logit.length; k++) {
+      const next = s * (1 - hazardAtAge(d.age_min + k));
+      area += (s + next) / 2;
+      s = next;
+    }
+    return age + area;
+  }
+
+  /** Probability of dying before the next birthday, at `age` in calendar `year`. */
+  hazard(sex: "Female" | "Male", age: number, year: number): number {
+    return this.row(sex, year - age)[age - this.d.age_min];
+  }
+
+  period(sex: "Female" | "Male", age: number, year: number): number {
+    return this.expected(age, (a) => this.row(sex, year - a)[a - this.d.age_min]);
+  }
+
+  cohort(sex: "Female" | "Male", age: number, year: number): number {
+    const h = this.row(sex, year - age);
+    return this.expected(age, (a) => h[a - this.d.age_min]);
+  }
 }
 
 /** Survival from `age` for an age-only hazard curve (the life table). */

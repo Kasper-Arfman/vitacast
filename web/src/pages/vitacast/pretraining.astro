@@ -1,0 +1,106 @@
+---
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import TrainingReport from "../../components/TrainingReport.astro";
+
+// Every pretraining*.json is one pre-trained network (scripts/train_neural.py, export_pretraining)
+const files = import.meta.glob<any>("../../data/pretraining*.json", { eager: true, import: "default" });
+const testMode = Object.values(files).some((f) => f.meta?.test_mode);
+---
+
+<VitacastLayout title="Pre-training">
+  <h2>Pre-training: learning the age curve from scratch</h2>
+  <p>
+    Before any network sees sex, income or birth year, an age-only network learns how the risk
+    of dying changes with age, from scratch: no curve is assumed (such as Gompertz's, where risk
+    doubles every ~8 years). It is trained on the same data (NHANES, NHIS, NHEFS and CDC child deaths), split and weights
+    as the other networks, with age as its only input. The networks on the <a href="/vitacast/training/">Training</a>
+    tab start from it with every input effect at 0, so each effect of an input has to be learned
+    from the data. It is trained once and reused until the data or the training code change.
+    {testMode && <span class="badge">test mode</span>}
+  </p>
+
+  <div class="card picker" id="picker-card">
+    <label for="model">Network</label>
+    <select id="model"></select>
+  </div>
+
+  <h3>The learned age curve</h3>
+  <div class="card"><div id="curve" class="chart"></div></div>
+  <p class="note" id="curve-note">
+    Risk of dying within the year at each age (log scale). Solid lines are data (the UN
+    included), the dashed line is the model. <b>Network</b> (dashed): the pre-trained age-only
+    network. <b>NHANES, NHIS, NHEFS</b>: deaths ÷ person-years per age of the sampled
+    participants (adults). <b>CDC (age 0), CDC (ages 1-17)</b>: counted deaths ÷ births or
+    population per age, over the training years (all years and sexes); these five are drawn
+    faint (65% transparent) so the network and the pooled curve stand out. <b>Pooled</b>: all training data in one
+    curve: total deaths ÷ total exposure per age over every source (the surveys from 18, the CDC
+    counts below 18), each counted by its true size. Drawn straight across ages where no one in
+    the data died. <b>UN</b> (red): the official US life tables over the same calendar years,
+    for comparison only: they are not trained on. Shaded: ages without any training data, where
+    the curve is extrapolated.
+  </p>
+
+  <TrainingReport />
+</VitacastLayout>
+
+<script>
+  import { lineChart } from "../../lib/linechart";
+  import { renderTraining, COLORS, sig, sourceLabel, sourceColor, DATA_OPACITY, POOLED_COLOR, UN_COLOR,
+    type Training } from "../../lib/trainingReport";
+
+  type Pretraining = Training & {
+    age_curve: { ages: number[]; network: number[]; life_table: number[]; gompertz: number[];
+      pooled?: (number | null)[];
+      sources: Record<string, (number | null)[]> };
+    nhanes_ages: [number, number];
+  };
+  const files = import.meta.glob<Pretraining>("../../data/pretraining*.json", { eager: true, import: "default" });
+  const runs = Object.entries(files)
+    .sort(([a], [b]) => (a.endsWith("/pretraining.json") ? -1 : b.endsWith("/pretraining.json") ? 1 : a.localeCompare(b)))
+    .map(([, t]) => t);
+
+  function render(t: Pretraining) {
+    const c = t.age_curve;
+    const log = (v: number | null) => (v === null || v <= 0 ? null : Math.log10(v));
+    // Convention: data solid (the UN too), model fits dashed. Training sources at 35% opacity;
+    // the pooled life table and the UN (not trained on) in full; the network drawn last, on top
+    const entries = Object.entries(c.sources);
+    const isUN = ([name]: [string, unknown]) => name.startsWith("UN");
+    const lines = [
+      ...entries.filter((e) => !isUN(e)).map(([name, y], i) => ({ label: sourceLabel(name), y: y.map(log),
+        color: sourceColor(name, i), opacity: DATA_OPACITY })),
+      // All training data pooled (older runs: the surveys' life table, from the first survey age);
+      // drawn across ages without deaths or data
+      { label: "Pooled", color: POOLED_COLOR, connect: true,
+        y: c.pooled ? c.pooled.map(log) : c.life_table.map((v, a) => (a < t.nhanes_ages[0] ? null : log(v))) },
+      ...entries.filter(isUN).map(([name, y]) => ({ label: sourceLabel(name), y: y.map(log),
+        color: UN_COLOR })),
+      { label: "Network (age only)", y: c.network.map(log), color: COLORS[0], dashed: true },
+    ];
+    const all = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
+    const yMin = Math.floor(Math.max(Math.min(...all), -5)), yMax = Math.ceil(Math.max(...all));
+    // Ages with training data: NHANES and the training cells (not the UN tables, never trained on)
+    const trained = Object.entries(c.sources).filter(([name]) => !name.startsWith("UN"));
+    const lastData = Math.max(t.nhanes_ages[1], ...trained.map(([, y]) => y.findLastIndex((v) => v !== null)));
+    const firstData = Math.min(t.nhanes_ages[0], ...trained.map(([, y]) => y.findIndex((v) => v !== null)).filter((i) => i >= 0));
+    document.getElementById("curve")!.innerHTML = "<b>Risk of dying within the year, by age</b>" + lineChart(
+      c.ages, lines.map((l) => ({ ...l, y: l.y.map((v) => (v === null ? null : Math.max(v, yMin))) })),
+      { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax,
+        yFormat: (v: number) => { const p = 10 ** v; return p >= 0.01 ? `${+(100 * p).toPrecision(2)}%` : `${sig(100 * p)}%`; },
+        shades: [...(firstData > 0 ? [{ from: 0, to: firstData, label: "no data" }] : []),
+                 { from: lastData + 1, to: c.ages[c.ages.length - 1], label: "no data" }] });
+    renderTraining(t);
+  }
+
+  const select = document.getElementById("model") as HTMLSelectElement;
+  select.innerHTML = runs.map((t, i) => `<option value="${i}">${t.model ?? "Pre-trained network"}</option>`).join("");
+  if (runs.length < 2) document.getElementById("picker-card")!.style.display = "none";
+  select.addEventListener("change", () => render(runs[+select.value]));
+  if (runs.length) render(runs[0]);
+</script>
+
+<style>
+  .picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .picker label { font-weight: 600; color: #13294d; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 300px; }
+</style>

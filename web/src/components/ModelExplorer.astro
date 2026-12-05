@@ -1,0 +1,181 @@
+---
+// Pivot-style view of the network: pick the x-axis, what splits the lines, and the output.
+// Everything is computed in the browser with the exported network (lib/predictor.ts).
+import p from "../data/predictor.json";
+---
+
+<div class="card explorer">
+  <div class="controls">
+    <label>Model <select id="mx-model"></select></label>
+    <label>Show
+      <select id="mx-output">
+        <option value="hazard">Chance of dying within a year</option>
+        <option value="period">Expected age at death (official method)</option>
+      </select>
+    </label>
+    <label>Against
+      <select id="mx-x">
+        <option value="age">Age</option>
+        <option value="year">Calendar year</option>
+        <option value="income">Income</option>
+      </select>
+    </label>
+    <label>Lines by
+      <select id="mx-split">
+        <option value="sex">Sex</option>
+        <option value="income">Income</option>
+        <option value="age">Age</option>
+        <option value="year">Calendar year</option>
+        <option value="none">Nothing</option>
+      </select>
+    </label>
+    <label class="check"><input id="mx-log" type="checkbox" checked /> log scale</label>
+  </div>
+  <div class="controls fixed">
+    <span class="hint">Fixed at:</span>
+    <label>Age <input id="mx-age" type="number" min={p.data_age_min} max={p.data_age_max} value="40" /></label>
+    <label>Year <input id="mx-year" type="number" min={p.data_years[0]} max={p.data_years[1]} value={p.data_years[1]} /></label>
+    <label>Sex
+      <select id="mx-sex">
+        <option value="">Average of both</option>
+        <option value="Female">Female</option>
+        <option value="Male">Male</option>
+      </select>
+    </label>
+    <label>Income <input id="mx-income" type="number" min="0" max="5" step="0.1" placeholder="unknown" /></label>
+  </div>
+  <div id="mx-chart" class="chart"></div>
+  <p class="note">
+    Inputs on the x-axis or used for the lines are greyed out in the fixed row. "Unknown" income =
+    the average over the 10 income deciles of the survey participants. Only ages
+    {p.data_age_min}–{p.data_age_max} and years {p.data_years[0]}–{p.data_years[1]} (where there is
+    training data): no extrapolation here.
+  </p>
+</div>
+
+<script>
+  import { modelSelect } from "../lib/models";
+  import { lineChart } from "../lib/linechart";
+  import { Trends, type PredictorData } from "../lib/predictor";
+
+  type Sex = "Female" | "Male";
+  type Key = "age" | "year" | "income" | "sex";
+  type Point = { age: number; year: number; income?: number; sex?: Sex };
+
+  let d = modelSelect(document.getElementById("mx-model") as HTMLSelectElement, (m) => {
+    d = m.data; cache.clear(); schedule();
+  }).data;
+  // Only where there is data: no extrapolation on this tab.
+  const AGE_MIN = d.data_age_min, AGE_MAX = d.data_age_max;
+  const [YEAR_MIN, YEAR_MAX] = d.data_years;
+  const COLORS = ["#13294d", "#e07a2e", "#2f8f5b", "#8e44ad", "#c0392b", "#7f8c8d"];
+  const range = (a: number, b: number, step: number) =>
+    Array.from({ length: Math.round((b - a) / step) + 1 }, (_, i) => +(a + i * step).toFixed(2));
+  const X: Record<Exclude<Key, "sex">, number[]> = {
+    age: range(AGE_MIN, AGE_MAX, 1), year: range(YEAR_MIN, YEAR_MAX, 1), income: range(0, 5, 0.25),
+  };
+  const yearSteps = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(YEAR_MIN + f * (YEAR_MAX - YEAR_MIN)));
+  const SPLITS: Record<Key, (number | string | undefined)[]> = {
+    sex: ["Female", "Male"], income: [undefined, 0.5, 1, 2, 3, 5],
+    age: [20, 40, 60, 80], year: yearSteps,
+  };
+  const X_LABEL = { age: "Age", year: "Calendar year", income: "Income (× poverty line)" };
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const num = (id: string) => {
+    const v = $<HTMLInputElement>(id).value.trim();
+    return v === "" || !Number.isFinite(+v) ? undefined : +v;
+  };
+
+  // One Trends object per income value: it caches the network's hazard rows.
+  const cache = new Map<string, Trends>();
+  const trends = (income?: number) => {
+    const key = String(income);
+    if (!cache.has(key)) cache.set(key, new Trends(d, income));
+    return cache.get(key)!;
+  };
+
+  function value(output: string, p: Point): number {
+    const t = trends(p.income);
+    const sexes: Sex[] = p.sex ? [p.sex] : ["Female", "Male"];
+    const age = Math.round(p.age), year = Math.round(p.year);
+    const f = (s: Sex) => output === "hazard" ? t.hazard(s, age, year) : t.period(s, age, year);
+    return sexes.reduce((sum, s) => sum + f(s), 0) / sexes.length;
+  }
+
+  function render() {
+    const output = $<HTMLSelectElement>("mx-output").value;
+    const xKey = $<HTMLSelectElement>("mx-x").value as Exclude<Key, "sex">;
+    let split = $<HTMLSelectElement>("mx-split").value as Key | "none";
+    if (split === xKey) split = "none";
+    // An input on the x-axis or used for the lines cannot also be fixed: disable its box
+    for (const k of ["age", "year", "income", "sex"] as Key[]) {
+      const el = $<HTMLInputElement | HTMLSelectElement>(`mx-${k}`);
+      const used = k === xKey || k === split;
+      el.disabled = used;
+      el.parentElement!.classList.toggle("off", used);
+    }
+    const logBox = $<HTMLInputElement>("mx-log");
+    logBox.disabled = output !== "hazard";
+    const log = output === "hazard" && logBox.checked;
+
+    const fixed: Point = {
+      age: Math.min(Math.max(num("mx-age") ?? 40, AGE_MIN), AGE_MAX),
+      year: Math.min(Math.max(num("mx-year") ?? YEAR_MAX, YEAR_MIN), YEAR_MAX),
+      income: num("mx-income") === undefined ? undefined : Math.min(Math.max(num("mx-income")!, 0), 5),
+      sex: ($<HTMLSelectElement>("mx-sex").value || undefined) as Sex | undefined,
+    };
+    const xs = X[xKey];
+    const groups = split === "none" ? [undefined] : SPLITS[split];
+
+    const lines = groups.map((g, i) => {
+      const y = xs.map((x) => {
+        const p: Point = { ...fixed, [xKey]: x };
+        if (split !== "none") (p as any)[split] = g;
+        const v = value(output, p);
+        return log ? Math.max(Math.log10(v), -4) : output === "hazard" ? 100 * v : v;
+      });
+      const label = split === "none" ? "Neural network"
+        : split === "income" ? (g === undefined ? "income unknown" : `income ${g}`)
+        : split === "sex" ? String(g) : `${split} ${g}`;
+      return { label, y, color: COLORS[i % COLORS.length] };
+    });
+
+    // Fixed axes, so switching inputs shows the curves themselves moving.
+    // Log: 0.01% to 100% (one tick per factor 10); linear: 0-100%; ages: 50-110.
+    const [yMin, yMax] = log ? [-4, 0] : output === "hazard" ? [0, 100] : [50, 110];
+
+    const yFormat = log ? (v: number) => `${+(100 * 10 ** v).toPrecision(2)}%`
+      : output === "hazard" ? (v: number) => `${+v.toFixed(1)}%` : (v: number) => v.toFixed(0);
+    const yLabel = output === "hazard" ? "Chance of dying within a year" : "Expected age at death";
+    $("mx-chart").innerHTML = lineChart(xs, lines, { xLabel: X_LABEL[xKey], yLabel, yMin, yMax, yFormat });
+  }
+
+  let pending = false;
+  const schedule = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; render(); });
+  };
+  for (const id of ["mx-output", "mx-x", "mx-split", "mx-sex", "mx-log"]) $(id).addEventListener("change", schedule);
+  for (const id of ["mx-age", "mx-year", "mx-income"]) $(id).addEventListener("input", schedule);
+  render();
+</script>
+
+<style>
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 10px; }
+  .controls label { display: flex; align-items: center; gap: 6px; font-size: 0.9em; color: #13294d; font-weight: 600; }
+  .controls.fixed label { font-weight: 400; }
+  .controls label.off { color: #bbb; }
+  .controls label.off input, .controls label.off select { color: #bbb; background: #f4f4f4; }
+  .controls .check { font-weight: 400; }
+  .controls input[type="number"] { width: 80px; }
+  input[type="number"], select { font: inherit; padding: 3px 6px; border: 1px solid #ccc; border-radius: 6px; }
+  .hint { color: #777; font-size: 0.85em; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.mark) { font-size: 11px; fill: #666; }
+  .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+</style>

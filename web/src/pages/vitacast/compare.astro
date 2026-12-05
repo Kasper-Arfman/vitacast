@@ -1,0 +1,172 @@
+---
+// Compare models: one table, one row per KPI and one column per model, best value per row marked.
+// Scores come from scripts/evaluate_models.py (evaluation.json) and validate_models.py (validation.json).
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import ev from "../../data/evaluation.json";
+import v from "../../data/validation.json";
+
+const brier = Object.fromEntries(v.models.map((m) => [m.name, m]));
+const sc = ev.self_consistency;
+const i2019 = sc.years.indexOf(2019);
+const un = ev.un as Record<string, { mean_abs_gap_years: number; mean_us_rank: number }>;
+
+type Kpi = { group: string; label: string; help: string; get: (m: (typeof ev.models)[number]) => number;
+  fmt: (x: number) => string; better: "low" | "high" | null; tab: string };
+const f4 = (x: number) => x.toFixed(4), pct = (x: number) => `${(100 * x).toFixed(1)}%`;
+const KPIS: Kpi[] = [
+  { group: "Accuracy", label: "Cross-entropy", better: "low", fmt: f4, tab: "accuracy",
+    help: "Probability given to what actually happened (nats per person, test set)",
+    get: (m) => m.accuracy.cross_entropy_test },
+  { group: "Accuracy", label: "C-index", better: "high", fmt: (x) => x.toFixed(3), tab: "accuracy",
+    help: "Take two test people where one died before the other: how often did the model give the one who died "
+      + "first the higher 10-year risk? 0.5 = coin flip, 1 = always right. Mostly driven by age, so even the "
+      + "age-only life table scores high", get: (m) => m.accuracy.c_index_test },
+  { group: "Accuracy", label: "Least squares", better: "low", fmt: f4, tab: "accuracy",
+    help: `Squared error of the chance to be alive, years 1–${v.brier_years.at(-1)}`,
+    get: (m) => brier[m.name]?.integrated_brier ?? NaN },
+  { group: "Calibration", label: "Distribution gap", better: "low", fmt: pct, tab: "calibration",
+    help: "Observed vs predicted fraction dead before each person's own p-quantile, mean gap",
+    get: (m) => m.calibration.distribution.error ?? NaN },
+  { group: "Calibration", label: "10-year risk gap", better: "low", fmt: pct, tab: "calibration",
+    help: "Predicted vs observed 10-year risk, 10 groups, mean gap",
+    get: (m) => (brier[m.name]?.calibration_error as Record<string, number> | undefined)?.["10"] ?? NaN },
+  { group: "Entropy", label: "Test people", better: "high", fmt: (x) => x.toFixed(3), tab: "entropy",
+    help: "Spread of the predicted age at death (nats); higher = less sure", get: (m) => m.entropy.test_people },
+  { group: "Entropy", label: "Whole input space", better: "high", fmt: (x) => x.toFixed(3), tab: "entropy",
+    help: "Same at random points over all inputs, also without data", get: (m) => m.entropy.random_points },
+  { group: "Overfitting", label: "Test − train", better: "low", fmt: (x) => (x >= 0 ? "+" : "") + f4(x), tab: "overfitting",
+    help: "Cross-entropy gap between test and training set; about 0 = no memorising", get: (m) => m.overfitting.gap },
+  { group: "UN data", label: "Life exp. gap", better: "low", fmt: (x) => `${x.toFixed(2)} y`, tab: "un",
+    help: `Mean |model − UN| remaining life expectancy at ${ev.un_ages.join(", ")}, years ${ev.un_years.join(", ")}`,
+    get: (m) => un[m.name]?.mean_abs_gap_years ?? NaN },
+  { group: "UN data", label: "US rank", better: "low", fmt: (x) => x.toFixed(1), tab: "un",
+    help: "Rank of the US among all countries by closeness to the model's death rates (1 = closest), mean",
+    get: (m) => un[m.name]?.mean_us_rank ?? NaN },
+  { group: "Self-consistency", label: "Deaths 2019", better: "low", fmt: (x) => `${(100 * x).toFixed(0)}%`, tab: "consistency",
+    help: "Births × predicted survival vs counted US deaths in 2019, |difference|",
+    get: (m) => Math.abs((sc.models as any)[m.name].deaths[i2019] / sc.un_deaths[i2019] - 1) },
+];
+// Overfitting: smallest absolute gap is best
+const score = (k: Kpi, m: (typeof ev.models)[number]) => (k.label === "Test − train" ? Math.abs(k.get(m)) : k.get(m));
+const bestOf = (k: Kpi) => {
+  const vals = ev.models.map((m) => score(k, m)).filter((x) => Number.isFinite(x));
+  return k.better === "low" ? Math.min(...vals) : Math.max(...vals);
+};
+const isBest = (k: Kpi, m: (typeof ev.models)[number]) => k.better !== null && score(k, m) === bestOf(k);
+const wins = (m: (typeof ev.models)[number]) => KPIS.filter((k) => isBest(k, m)).length;
+const groups = [...new Set(KPIS.map((k) => k.group))];
+// Column order: life table, Cox, then the networks: standard (T = 0) and max. entropy by increasing T
+const order = (name: string) => {
+  if (name.startsWith("Life table")) return -2;
+  if (name === "Cox") return -1;
+  const t = name.match(/T=([\d.e-]+)/);
+  return t ? +t[1] : 0;
+};
+const ranked = [...ev.models].sort((a, b) => order(a.name) - order(b.name));
+const nKpi = KPIS.filter((k) => k.better).length;
+// Short column names: "Neural network" -> "NN", "Neural network (max. entropy, T=0.1)" -> "NN (T=0.1)"
+const short = (name: string) => name.replace(/^Neural network \(max\. entropy, (T=[^)]+)\)$/, "NN ($1)")
+  .replace(/^Neural network$/, "NN");
+---
+
+<VitacastLayout title="Compare models">
+  <h2>Which model is best?</h2>
+  <p>
+    Every model scored on every KPI: test set of {ev.n_test.toLocaleString("en")} people
+    ({ev.deaths_test.toLocaleString("en")} deaths) that no model saw during training, plus the
+    checks against official numbers. <b>Bold green</b> = best in that row (↓ lower is better,
+    ↑ higher is better). Details per KPI on the <a href="/vitacast/validation/">Validation</a> tab
+    (click a KPI name). NN = neural network; NN (T=…) = the maximum-entropy network trained
+    with that temperature T.
+  </p>
+
+  <div class="scroll">
+    <table class="cmp">
+      <thead>
+        <tr><th class="corner"></th>
+          {ranked.map((m) => <th class="rot" title={m.name}><div><span>{short(m.name)}</span></div></th>)}</tr>
+      </thead>
+      <tbody>
+        {groups.map((g) => (
+          <>
+            <tr class="group"><th colspan={ranked.length + 1}>{g}</th></tr>
+            {KPIS.filter((k) => k.group === g).map((k) => (
+              <tr>
+                <th class="kpi" title={k.help}><a href={`/vitacast/validation/#${k.tab}`}>{k.label}</a>
+                  <span class="dir">{k.better === "low" ? "↓" : k.better === "high" ? "↑" : ""}</span></th>
+                {ranked.map((m) => {
+                  const x = k.get(m);
+                  return <td class:list={{ best: isBest(k, m) }}>{Number.isFinite(x) ? k.fmt(x) : "–"}</td>;
+                })}
+              </tr>
+            ))}
+          </>
+        ))}
+        <tr class="group"><th colspan={ranked.length + 1}>Overall</th></tr>
+        <tr>
+          <th class="kpi">Loss at T =<input id="T" type="number" value="0.1" step="0.05" min="0" />
+            <span class="dir">↓</span></th>
+          {ranked.map((m) => <td class="combined" data-ce={m.accuracy.cross_entropy_test} data-s={m.entropy.random_points}></td>)}
+        </tr>
+        <tr>
+          <th class="kpi">Best in</th>
+          {ranked.map((m) => <td>{wins(m)} of {nKpi}</td>)}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>What the rows mean</h3>
+  <table class="help">
+    {KPIS.map((k) => <tr><td><b>{k.group}: {k.label}</b></td><td>{k.help}.</td></tr>)}
+    <tr><td><b>Loss at T</b></td><td>The maximum-entropy loss on new data: cross-entropy (test) − T ×
+      entropy (whole input space). Lower is better. T says how much one nat of uncertainty is worth
+      in accuracy; T = 0 ranks by accuracy alone. Change T to see which model wins.</td></tr>
+  </table>
+  <p class="note">
+    Entropy: the highest value is marked best (the model that assumes least, in line with the
+    maximum-entropy principle). A wider prediction is only worth it if it costs little accuracy,
+    which is what the loss at T weighs. The life table and Cox have no trend over
+    calendar years, so they cannot follow the UN numbers over time. No single model needs to win
+    every column; the self-consistency check also depends on things no model is trained on
+    (migration), and for children it is partly in-sample (CDC child deaths 1995–2019 are training
+    data). Generated {ev.meta.generated_at}.
+  </p>
+</VitacastLayout>
+
+<script>
+  const T = document.getElementById("T") as HTMLInputElement;
+  const cells = [...document.querySelectorAll<HTMLTableCellElement>("td.combined")];
+  const update = () => {
+    const t = Math.max(0, +T.value || 0);
+    const scores = cells.map((c) => +c.dataset.ce! - t * +c.dataset.s!);
+    const best = Math.min(...scores);
+    cells.forEach((cell, i) => {
+      cell.textContent = scores[i].toFixed(4);
+      cell.classList.toggle("best", scores[i] === best);
+    });
+  };
+  T.addEventListener("input", update);
+  update();
+</script>
+
+<style>
+  /* right padding: room for the last diagonal header */
+  .scroll { overflow-x: auto; padding-right: 110px; }
+  .cmp { border-collapse: collapse; font-size: 0.9em; }
+  .cmp th, .cmp td { padding: 5px 9px; border-bottom: 1px solid #eee; text-align: right; white-space: nowrap; }
+  .cmp td { width: 64px; }
+  .cmp th { color: #13294d; }
+  .cmp th a { color: inherit; }
+  .cmp th.kpi { text-align: left; font-weight: 600; padding-left: 16px; }
+  .cmp tr.group th { text-align: left; padding-top: 12px; border-bottom: 2px solid #13294d; }
+  /* diagonal model names: a rotated label anchored at the bottom of each column */
+  .cmp th.rot { height: 130px; vertical-align: bottom; padding: 0; border-bottom: none; }
+  .cmp th.rot > div { width: 30px; transform: translate(42px, -6px) rotate(-45deg); transform-origin: bottom left; }
+  .cmp th.rot span { display: inline-block; padding: 2px 6px; border-bottom: 1px solid #ccc; font-weight: 600; }
+  .cmp th.corner { border-bottom: none; }
+  .cmp .best { font-weight: 700; color: #3a8f6b; }
+  .cmp .dir { color: #888; margin-left: 2px; }
+  #T { width: 64px; font: inherit; padding: 2px 4px; }
+  .help td { padding: 3px 12px 3px 0; vertical-align: top; }
+</style>

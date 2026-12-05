@@ -1,37 +1,37 @@
 {
   "meta": {
-    "generated_at": "2026-12-04T16:59:06+00:00",
-    "test_mode": true
+    "generated_at": "2026-12-05T12:36:40+00:00",
+    "test_mode": false
   },
   "model": "Cox proportional hazards, age as time axis",
-  "n_participants": 10000,
-  "n_dropped_topcoded": 469,
-  "n_dropped_missing": 1300,
-  "n_train": 6584,
-  "deaths_train": 909,
-  "n_test": 1647,
-  "deaths_test": 228,
+  "n_participants": 73539,
+  "n_dropped_topcoded": 2887,
+  "n_dropped_missing": 6403,
+  "n_train": 51399,
+  "deaths_train": 9868,
+  "n_test": 12850,
+  "deaths_test": 2467,
   "hazard_ratios": [
     {
       "feature": "Birth year (per decade later)",
-      "hr": 1.042,
-      "lo": 0.93,
-      "hi": 1.169,
-      "p": 0.4768863150571805
+      "hr": 0.93,
+      "lo": 0.908,
+      "hi": 0.953,
+      "p": 6.880675333006771e-09
     },
     {
       "feature": "Male (vs female)",
-      "hr": 1.498,
-      "lo": 1.312,
-      "hi": 1.709,
-      "p": 2.0303521248921857e-09
+      "hr": 1.516,
+      "lo": 1.457,
+      "hi": 1.578,
+      "p": 4.3005413442098254e-93
     },
     {
       "feature": "Income-to-poverty ratio (per unit, 0-5)",
-      "hr": 0.876,
-      "lo": 0.838,
-      "hi": 0.915,
-      "p": 3.738434105717314e-09
+      "hr": 0.852,
+      "lo": 0.84,
+      "hi": 0.863,
+      "p": 3.032684408933167e-115
     }
   ]
 }

@@ -2,7 +2,8 @@
 // Line chart rendered to static SVG at build time.
 interface Props {
   x: number[];
-  lines: { label: string; y: number[]; color: string; dashed?: boolean }[];
+  // Site convention: data solid, model fits dashed, the UN tables (reference) dash-dot
+  lines: { label: string; y: number[]; color: string; dashed?: boolean; dashdot?: boolean }[];
   title?: string;
   xLabel?: string;
   yLabel?: string;
@@ -48,7 +49,7 @@ const path = (ys: number[]) => ys.map((v, i) => `${i ? "L" : "M"}${sx(x[i]).toFi
       {lines.map((l) => (
         <g>
           <path d={path(l.y)} fill="none" stroke={l.color} stroke-width="2.2"
-                stroke-dasharray={l.dashed ? "6 4" : undefined}>
+                stroke-dasharray={l.dashdot ? "9 4 2 4" : l.dashed ? "6 4" : undefined}>
             <title>{l.label}</title>
           </path>
           <text x={innerW + 6} y={sy(l.y[l.y.length - 1])} class="end" fill={l.color}

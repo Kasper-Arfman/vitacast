@@ -79,24 +79,31 @@ const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
       so the model can learn how mortality at each age changes over time and between generations.
     </li>
     <li>
-      <b>Training data:</b> {nn.training_data.nhanes_people.toLocaleString("en")} NHANES participants,
-      plus {nn.training_data.life_table_cells.toLocaleString("en")} cells of the UN's official
-      {nn.training_data.life_table_country} life tables ({nn.training_data.life_table_years[0]}–{nn.training_data.life_table_years[1]},
-      every age 0–99, both sexes). A life-table cell says what share of people of a given age died in a
-      given year: the same kind of information as an NHANES person-year, for millions at once. They
-      teach the trend over time and the ages NHANES lacks. Life tables have no income, so the network
-      has an extra input "income known".
+      <b>Training data:</b> {Object.entries(nn.training_data.people_per_source).map(([s, n]) =>
+      `${(n as number).toLocaleString("en")} ${s}`).join(", ")} participants
+      {nn.training_data.cells > 0 && <>, plus {nn.training_data.cells.toLocaleString("en")} cells of counted deaths
+        ({Object.entries((nn.training_data as any).cells_per_source ?? {}).map(([s, n]) => `${n} ${s}`).join(", ")})</>},
+      covering calendar years {nn.training_data.data_years[0]}–{nn.training_data.data_years[1]}.
+      {nn.training_data.equal_sampling && <>For this test case every source contributes the same
+      number of people, spread as evenly as possible over birth decade, sex and income, so no
+      source and no common kind of person dominates. </>}
+      The surveys are of adults living at home. The UN's official US life tables are <b>not</b>
+      trained on: they are kept to test whether the survey data reproduce the official averages
+      (Validation tab).
     </li>
     <li>
-      <b>Network:</b> {nn.architecture}, starting from a Gompertz curve (risk doubling every ~8
-      years) and learning deviations from it. Trained with cross-entropy on
+      <b>Network:</b> {nn.architecture}. No age curve is assumed: an age-only network first learns
+      the shape of mortality by age from scratch (see Pre-training), and this network starts from
+      it with every input effect at 0. Trained with cross-entropy on
       {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
     </li>
   </ul>
   <p class="note">
-    <b>Limits.</b> The life tables run to {nn.training_data.life_table_years[1]}. Predictions for later
+    <b>Limits.</b> The survey data run to {nn.training_data.data_years[1]}. Predictions for later
     years (e.g. a 40-year-old dying around 2066) extend the trend the network learned from the
-    data; nothing about future improvement is assumed by hand. People whose age
+    data; nothing about future improvement is assumed by hand. Children (under 18) are not in
+    the surveys: their risks are learned from counted US deaths (CDC: infants 1995–2019, ages
+    1–17 1999–2019), which have no income. People whose age
     NHANES top-codes (80+ or 85+) are left out, since their exact age is unknown. Above ~95 there
     are few observations, so the curve's tail is uncertain.
   </p>

@@ -45,6 +45,7 @@ CAUSES = {  # short labels for charts; full NCHS names in comments
 
 
 def raw_path(cycle: str) -> Path:
+    """cycle: a continuous NHANES cycle like "1999-2000", or "III" for NHANES III (same layout)."""
     return config.RAW_DIR / "mortality" / f"NHANES_{cycle.replace('-', '_')}_MORT_{FOLLOWUP_YEAR}_PUBLIC.dat"
 
 

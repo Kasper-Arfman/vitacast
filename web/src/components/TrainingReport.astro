@@ -1,0 +1,103 @@
+---
+// Markup of a network's training report; filled in the browser by lib/trainingReport.ts.
+// Used by the Training and Pre-training tabs.
+---
+
+<div class="stats" id="stats"></div>
+<p class="note" id="stop"></p>
+
+<h3>Training data</h3>
+<div id="sources-table"></div>
+<p class="note">
+  A cell is one (birth year, age, sex, income group) of NHIS participants with its number of
+  deaths and person-years. NHANES and NHIS participants are followed for death up to 2019.
+</p>
+
+<h3>Learning curves</h3>
+<p>
+  <b>Training data and held out: both are part of the training set, not the test set.</b> The
+  survey participants are first split once: 80% training set, 20% test set. The test set is never touched
+  during training; it is only used for the scores on the Validation and Compare tabs. The
+  training set is then split again: <b>training data</b> (85%) is what the network learns from,
+  and the <b>held-out</b> part (15%) is set aside to watch for overfitting and decide when to
+  stop. The network never learns from the held-out part, but it does choose the network:
+  training keeps the epoch with the best held-out loss. That is why the final scores are
+  measured on the separate test set instead. The CDC counts of child deaths have no test part:
+  15% of their cells are held out the same way, and their independent test is the UN data of
+  the years not trained on.
+</p>
+<div class="card"><div id="loss" class="chart"></div></div>
+<p class="note">
+  Loss per 1,000 person-years (the loss per person-year × 1000) over all sources, on the
+  training data (left axis) and on the held-out
+  part (right axis). The two axes have the same scale and differ only in offset: the gap between
+  the two levels is mostly chance (which cells and people happened to be held out) and says
+  nothing, so each curve gets its own baseline. What counts is the shape: both should fall
+  together. If the held-out curve flattens and rises while the training curve keeps falling, the
+  network has started memorising. The same holds for the per-source charts below. The curves
+  are dominated by the source with most of the loss weight. For a maximum-entropy model
+  the training loss includes the entropy bonus (−T × entropy), so it can be lower than the
+  cross-entropy; the held-out loss is plain cross-entropy for every model, so
+  held-out values can be compared between models.
+</p>
+
+<h4>Per source</h4>
+<p class="note">
+  The same curves for each data source on its own, each with its own scale, so a small source
+  is not hidden behind a large one. NHANES: cross-entropy per person of their own follow-up.
+  Cells: extra cross-entropy per person-year compared to reproducing every cell's death rate
+  exactly (0 = perfect). Held-out cells are a random 15% of each source. <b>Last 10%</b>: the
+  share of the improvement (from the start of the chart to the best epoch) that came in the
+  last 10% of epochs before the best one. Near 0%: that source is done improving. If the
+  held-out line rises while training falls, the network is memorising that source.
+</p>
+<div id="per-source"></div>
+
+<h3>Fit per source</h3>
+<div class="card"><div id="sources" class="chart"></div></div>
+<p class="note">
+  For the cells: how far the model's death rates are from each source's, as extra cross-entropy
+  per person-year compared to a perfect fit (0 = reproduces every cell exactly; log scale; on the
+  training cells). NHIS cells contain few people each, so their death rates are noisy and cannot
+  reach 0.
+</p>
+
+<h3>Predictions</h3>
+<div class="card"><div id="kl" class="chart"></div></div>
+<p class="note">
+  How much the inputs change the predictions (diagnostic, not part of any loss): for each
+  participant, the KL divergence (in nats) between their own predicted age-at-death
+  distribution and the average over all participants, from their age at the exam; mean over
+  people. 0 = the inputs make no difference.
+</p>
+<div class="card"><div id="entropy" class="chart"></div></div>
+<p class="note">
+  Entropy of the same distributions (in nats, mean over people): how spread out the predicted
+  ages at death are: for the participants, and for a fixed set of random points spread
+  uniformly over every input and the starting age (also combinations nobody in the data has).
+  The maximum-entropy model is rewarded T per nat of entropy at such random points (new ones
+  every epoch), with the uniform distribution as prior (no reference curve): it only narrows a
+  prediction where the cross-entropy gain pays for the lost entropy, anywhere in the input space.
+</p>
+
+<h3>Settings</h3>
+<div id="settings"></div>
+
+<style>
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+  .stats :global(.stat) { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
+  .stats :global(.stat b) { display: block; font-size: 1.6em; color: #13294d; }
+  .stats :global(.stat span) { font-size: 0.85em; color: #666; }
+  :global(.hint) { color: #777; font-size: 0.85em; }
+  :global(table) { border-collapse: collapse; margin: 8px 0; font-size: 0.92em; }
+  :global(th), :global(td) { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid #eee; vertical-align: top; }
+  :global(th) { color: #13294d; }
+  :global(.bar) { display: inline-block; height: 10px; background: #13294d; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  :global(.settings td:first-child) { font-weight: 600; color: #13294d; padding-right: 20px; }
+  :global(.chart svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  :global(.chart .tick) { font-size: 12px; fill: #666; }
+  :global(.chart .axis) { font-size: 12px; fill: #333; }
+  :global(.chart .mark) { font-size: 11px; fill: #666; }
+  :global(.chart .legend) { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  :global(.chart .legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+</style>

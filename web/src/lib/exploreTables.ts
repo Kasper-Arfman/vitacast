@@ -36,6 +36,26 @@ export const TABLES: ExploreTable[] = [
       "those who died. Adults only: NCHS does not link participants under 18 to death records.",
   },
   {
+    id: "nhis",
+    file: "nhis.parquet",
+    label: "NHIS participants (individuals)",
+    dims: ["age_group", "sex", "died", "cause_of_death", "survey_year", "age_topcoded"],
+    measures: [
+      { id: "count", label: "Participants", sql: "count(*)" },
+      { id: "deaths", label: "Deaths", sql: "sum(died::INT)" },
+      { id: "rate", label: "Death rate (%)", sql: "round(100 * avg(died::INT), 1)" },
+      { id: "age", label: "Mean age", sql: "round(avg(age), 1)" },
+      { id: "fu", label: "Mean follow-up (years)", sql: "round(avg(followup_years), 1)" },
+      { id: "income", label: "Mean income (× poverty line)", sql: "round(avg(income_poverty_ratio), 2)" },
+    ],
+    defaults: { rows: "age_group", cols: "survey_year", measure: "count" },
+    description:
+      "National Health Interview Survey 1997-2018, one row per adult linked to death records " +
+      "(follow-up to 2019): survey_year, age (85 = 85 or older: age_topcoded), age_group, sex, " +
+      "income_poverty_ratio (midpoint of the survey's income band; NULL = unknown), died, " +
+      "followup_years, cause_of_death. Training leaves out ages 85+ and unknown income.",
+  },
+  {
     id: "life_expectancy",
     file: "life_expectancy.parquet",
     label: "UN life tables (countries & regions)",

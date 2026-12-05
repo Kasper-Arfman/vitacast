@@ -14,8 +14,17 @@ from vitacast import config
 BASE_URL = "https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/{start_year}/DataFiles/{name}.xpt"
 
 # cycle label -> (start year used in the URL, file suffix). 1999-2000 files have no suffix.
+# All cycles with public mortality linkage (follow-up to 2019).
 CYCLES = {
     "1999-2000": (1999, ""),
+    "2001-2002": (2001, "B"),
+    "2003-2004": (2003, "C"),
+    "2005-2006": (2005, "D"),
+    "2007-2008": (2007, "E"),
+    "2009-2010": (2009, "F"),
+    "2011-2012": (2011, "G"),
+    "2013-2014": (2013, "H"),
+    "2015-2016": (2015, "I"),
     "2017-2018": (2017, "J"),
 }
 

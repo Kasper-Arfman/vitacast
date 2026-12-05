@@ -3,14 +3,25 @@
 // (system-ui, navy #13294d). When moving into that site, wrap this in its Layout.
 const { title } = Astro.props;
 
-const tabs = [
-  { href: "/vitacast/", label: "Overview" },
-  { href: "/vitacast/predict/", label: "Predict" },
-  { href: "/vitacast/explore/", label: "Explore" },
-  { href: "/vitacast/model/", label: "Model" },
+// Tab order (TODO.md). A tab with `sub` links to its first sub-tab and shows the others below.
+type Tab = { href: string; label: string; sub?: { href: string; label: string }[] };
+const tabs: Tab[] = [
+  { href: "/vitacast/explore/", label: "Data" },
+  { href: "/vitacast/model/", label: "Models" },
+  { href: "/vitacast/pretraining/", label: "Training", sub: [
+    { href: "/vitacast/pretraining/", label: "Pre-training" },
+    { href: "/vitacast/training/", label: "Training" },
+  ] },
   { href: "/vitacast/validation/", label: "Validation" },
+  { href: "/vitacast/compare/", label: "Compare models" },
+  { href: "/vitacast/predict/", label: "Predict", sub: [
+    { href: "/vitacast/predict/", label: "Individual age" },
+    { href: "/vitacast/trends/", label: "Population age" },
+  ] },
 ];
 const path = Astro.url.pathname.replace(/\/?$/, "/");
+const isActive = (t: Tab) => t.sub ? t.sub.some((s) => s.href === path) : t.href === path;
+const current = tabs.find((t) => t.sub && isActive(t));
 ---
 
 <!doctype html>
@@ -26,9 +37,14 @@ const path = Astro.url.pathname.replace(/\/?$/, "/");
       <p class="tagline">Modelling life expectancy from public health data</p>
       <nav class="tabs">
         {tabs.map((t) => (
-          <a href={t.href} class:list={{ active: path === t.href }}>{t.label}</a>
+          <a href={t.href} class:list={{ active: isActive(t) }}>{t.label}</a>
         ))}
       </nav>
+      {current && (
+        <nav class="tabs sub">
+          {current.sub!.map((s) => <a href={s.href} class:list={{ active: path === s.href }}>{s.label}</a>)}
+        </nav>
+      )}
     </header>
     <main>
       <slot />
@@ -63,6 +79,10 @@ const path = Astro.url.pathname.replace(/\/?$/, "/");
   }
   .tabs a:hover { background: #eef1f6; }
   .tabs a.active { background: var(--navy); color: #fff; }
+  .tabs:has(+ .tabs.sub) { margin-bottom: 0; }
+  .tabs.sub { border-bottom: 1px solid var(--border); margin: 0 0 30px; padding-top: 6px; }
+  .tabs.sub a { font-weight: 500; font-size: 0.92em; padding: 4px 14px; }
+  .tabs.sub a.active { background: #eef1f6; color: var(--navy); }
   .card { padding: 20px; margin: 20px 0; border: 1px solid var(--border); border-radius: 8px; }
   .note { color: var(--muted); font-size: 0.9em; }
   .badge {

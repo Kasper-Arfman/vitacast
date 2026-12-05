@@ -1,22 +1,24 @@
-"""Step 4b: external validation of the NHANES-trained network against UN life tables (USA).
+"""Step 4b: external validation of the network against UN life tables (USA).
 
-The network is trained on NHANES plus UN US life tables up to lifetables.TRAIN_YEARS[1].
-Years after that are a genuine forecast test; earlier years only show how well it fits its own
-training data (in-sample). With only age and sex known it should reproduce US death rates,
-and not those of e.g. Uganda (see CONCERNS.md).
+The network is trained on NHANES and NHIS only; the UN tables are never trained on, so every
+year is an out-of-sample test: can the survey data reproduce the official US averages? Years
+within the data's calendar years test the averages, earlier years (1960, 1980) are a back-cast
+and later ones a forecast. With only age and sex known it should reproduce US death rates, and
+not those of e.g. Uganda (see CONCERNS.md).
 
 Run:  .venv\\Scripts\\python scripts\\validate_external.py
 """
 
 import numpy as np
 
-from vitacast import external, lifetables, model
+from vitacast import external, model, pooled
 from vitacast.data import wpp
 from vitacast.export import write_json
 
+import train_neural
 from train_neural import fit_models
 
-YEARS = [2000, 2010, 2019, 2023]     # 2019, 2023: after the life-table training years (forecast)
+YEARS = [1960, 1980, 2000, 2010, 2019, 2023]  # before / within / after the data's calendar years
 EX_AGES = [20, 40, 65, 80]           # remaining life expectancy compared at these ages
 COMPARE_AGES = range(20, 96)         # ages with NHANES data (with margin) for the closest-country ranking
 SEXES = {"Female": 0, "Male": 1}
@@ -27,6 +29,7 @@ def main() -> None:
     un = wpp.load()
     countries = un[un["loc_type"] == "Country/Area"]
     first, last = model.observed_age_range(train)
+    cells = nn_model.cells  # training cells (CDC child deaths), or None
 
     results = []
     for year in YEARS:
@@ -36,6 +39,9 @@ def main() -> None:
             q_model = external.period_hazards(nn_model, pop, year)
             # Reference without any model: NHANES life table (Kaplan-Meier) for this sex, all years pooled
             q_nhanes = models["Life table (age only)"].__class__().fit(train[train["male"] == male]).h
+            # All training data of this sex pooled (surveys and CDC counts, all years): deaths / exposure
+            q_pooled = pooled.pooled_rates(train[train["male"] == male],
+                                           None if cells is None else cells[cells["male"] == male])
             us = un_year[(un_year["iso3"] == "USA") & (un_year["sex"] == sex)].set_index("age")
             q_un = us["qx"].reindex(model.AGES).to_numpy()  # UN ages stop at 100 (open "100+")
 
@@ -53,11 +59,25 @@ def main() -> None:
                 print(f"    at {a}: {v['model']:.1f} / {v['nhanes_life_table']:.1f} / {v['un']:.1f}")
             print("  closest countries: " + ", ".join(closest["location"].head(5)))
 
+            # The same test for every trained network (the fields above are the standard one's)
+            networks = {}
+            for key, net in train_neural.NETS.items():
+                q = q_model if key == "standard" else external.period_hazards(net, pop, year)
+                ranked = external.closest_locations(q, un_year[un_year["sex"] == sex], COMPARE_AGES, top=10_000)
+                networks[train_neural.NETWORKS[key][0]] = {
+                    "qx": [round(float(v), 6) for v in q],
+                    "remaining_life_expectancy": {str(a): round(external.remaining_life_expectancy(q, a), 2) for a in EX_AGES},
+                    "usa_rank": int(ranked.query("location == 'United States of America'").index[0]) + 1,
+                    "closest": ranked["location"].head(6).tolist(),
+                }
+
             results.append({
-                "year": year, "sex": sex,
-                "in_training": bool(year <= lifetables.TRAIN_YEARS[1]),
+                "year": year, "sex": sex, "networks": networks,
+                "period": ("back-cast" if year < train_neural.DATA_YEARS[0]
+                           else "forecast" if year > train_neural.DATA_YEARS[1] else "within data years"),
                 "qx_model": [round(float(v), 6) for v in q_model],
                 "qx_nhanes": [round(float(v), 6) for v in q_nhanes],
+                "qx_pooled": [None if np.isnan(v) else round(float(v), 7) for v in q_pooled],
                 "qx_un": [None if np.isnan(v) else round(float(v), 6) for v in q_un],
                 "remaining_life_expectancy": {str(a): v for a, v in ex.items()},
                 "usa_rank": usa_rank,
@@ -69,9 +89,10 @@ def main() -> None:
         "years": YEARS, "ex_ages": EX_AGES,
         "compare_ages": [COMPARE_AGES.start, COMPARE_AGES.stop - 1],
         "n_countries": int(countries["location"].nunique()),
-        "life_table_train_years": list(lifetables.TRAIN_YEARS),
+        "data_years": list(train_neural.DATA_YEARS),
         "age_min": model.AGE_MIN, "age_max": model.AGE_MAX,
-        "data_age_min": first, "data_age_max": last,
+        "data_age_min": first, "data_age_max": last,  # survey ages (adults)
+        "child_years": list(train_neural.CHILD_YEARS) if train_neural.WITH_CHILDREN else None,
         "results": results,
     })
 

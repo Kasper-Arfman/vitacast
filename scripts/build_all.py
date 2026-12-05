@@ -17,19 +17,25 @@ import export_participants  # scripts/ is on sys.path when this file is run dire
 import train_baseline
 import train_neural
 import validate_models
+import evaluate_models
 import export_predictor
 import export_life_tables
+import export_births
 import validate_external
 
 from vitacast import config, dataset
+from vitacast.data import nhis
 
 STEPS = [
     ("0   participant table", dataset.build),  # must run first: all steps read it
+    ("0b  NHIS cells", nhis.build_cells),
     ("1   explore table", export_participants.main),
     ("4a  UN life tables", export_life_tables.main),
+    ("4c  births per year", export_births.main),
     ("2a  baseline Cox model", train_baseline.main),
     ("2b  neural network", train_neural.main),
     ("3a  validation", validate_models.main),
+    ("3b  evaluation (Validation tabs)", evaluate_models.main),
     ("4b  external check vs UN", validate_external.main),
     ("P1  predictor for website", export_predictor.main),
 ]
