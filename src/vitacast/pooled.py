@@ -123,17 +123,24 @@ def rates_by_age(df: pd.DataFrame) -> np.ndarray:
         return np.where(exposure > 0, deaths / exposure, np.nan)
 
 
-def pooled_rates(people: pd.DataFrame, cells: pd.DataFrame | None = None,
-                 min_exposure: float = 0.0) -> np.ndarray:
-    """All training data in one curve: total deaths / total exposure per year of age, over the
-    participants of every survey and the cells of counted deaths (each cell once, however many
-    income rows it has). Every source counts by its true size. NaN where there are no data, or
-    fewer than `min_exposure` person-years (too few to estimate a rate)."""
+def pooled_counts(people: pd.DataFrame, cells: pd.DataFrame | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """All training data together: (deaths, exposure) per year of age, over the participants of
+    every survey and the cells of counted deaths (each cell once, however many income rows it
+    has). Every source counts by its true size."""
     deaths, exposure = counts_by_age(people)
     if cells is not None and len(cells):
         c = cells.drop_duplicates("cell_id") if "cell_id" in cells else cells
         idx = c["age_idx"].to_numpy(dtype=int)
         deaths = deaths + np.bincount(idx, weights=(c["qx"] * c["exposure"]).to_numpy(), minlength=model.N_BINS)[:model.N_BINS]
         exposure = exposure + np.bincount(idx, weights=c["exposure"].to_numpy(dtype=float), minlength=model.N_BINS)[:model.N_BINS]
+    return deaths, exposure
+
+
+def pooled_rates(people: pd.DataFrame, cells: pd.DataFrame | None = None,
+                 min_exposure: float = 0.0) -> np.ndarray:
+    """All training data in one curve: total deaths / total exposure per year of age (see
+    pooled_counts). NaN where there are no data, or fewer than `min_exposure` person-years (too
+    few to estimate a rate)."""
+    deaths, exposure = pooled_counts(people, cells)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where((exposure > 0) & (exposure >= min_exposure), deaths / exposure, np.nan)
