@@ -135,5 +135,54 @@ def pooled_rates(people: pd.DataFrame, cells: pd.DataFrame | None = None,
         idx = c["age_idx"].to_numpy(dtype=int)
         deaths = deaths + np.bincount(idx, weights=(c["qx"] * c["exposure"]).to_numpy(), minlength=model.N_BINS)[:model.N_BINS]
         exposure = exposure + np.bincount(idx, weights=c["exposure"].to_numpy(dtype=float), minlength=model.N_BINS)[:model.N_BINS]
+<<<<<<< Updated upstream
+=======
+    return deaths, exposure
+
+
+def population_band(age) -> np.ndarray:
+    """Age groups for weighting to the population: age 0 (-2), ages 1-17 (-1; the CDC counts),
+    then 10-year bands from 18 (0 = 18-27, ..., 7 = 88+). Coarse enough that every band holds
+    thousands of survey person-years. Also used in SQL on the Fit tab (keep the two the same)."""
+    age = np.asarray(age)
+    return np.where(age == 0, -2, np.where(age < 18, -1, (np.minimum(age, 88) - 18) // 10))
+
+
+def population_weights(people: pd.DataFrame, population: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame]:
+    """Weight per person so that the survey participants together stand for the US population:
+    each person-year in group g (age band x sex, population_band) counts population_g / sample_g,
+    where population_g is the person-years of the whole US population in that group
+    (`population`: columns age_idx, male, exposure, for the calendar years of the data; the UN
+    tables, head counts only, no death rates) and sample_g the person-years of all `people`
+    (every survey together) in it. A person's weight is the mean over their own follow-up.
+    Returns (weights, table of groups) for the report."""
+    entry, exit_ = people[model.ENTRY].to_numpy(), people[model.EXIT].to_numpy()
+    E = np.clip(np.minimum(exit_[:, None], model.AGES[None, :] + 1)
+                - np.maximum(entry[:, None], model.AGES[None, :]), 0, None)  # (n, K) person-years
+    i, k = np.nonzero(E)
+    male = people["male"].to_numpy().astype(int)
+    sample = pd.DataFrame({"band": population_band(model.AGES[k]), "male": male[i], "e": E[i, k]})
+    pop = (pd.DataFrame({"band": population_band(population["age_idx"].to_numpy() + model.AGE_MIN),
+                         "male": population["male"].to_numpy().astype(int),
+                         "population": population["exposure"].to_numpy(dtype=float)})
+           .groupby(["band", "male"])["population"].sum())
+    groups = sample.groupby(["band", "male"])["e"].sum().rename("sample").to_frame().join(pop)
+    groups["weight"] = groups["population"] / groups["sample"]
+    keys = pd.MultiIndex.from_arrays([sample["band"], sample["male"]])
+    w_cell = groups["weight"].reindex(keys).fillna(0.0).to_numpy()  # no population count: weight 0
+    num = np.bincount(i, weights=E[i, k] * w_cell, minlength=len(people))
+    den = np.bincount(i, weights=E[i, k], minlength=len(people))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        w = np.where(den > 0, num / den, 0.0)
+    return w, groups.reset_index()
+
+
+def pooled_rates(people: pd.DataFrame, cells: pd.DataFrame | None = None,
+                 min_exposure: float = 0.0) -> np.ndarray:
+    """All training data in one curve: total deaths / total exposure per year of age (see
+    pooled_counts). NaN where there are no data, or fewer than `min_exposure` person-years (too
+    few to estimate a rate)."""
+    deaths, exposure = pooled_counts(people, cells)
+>>>>>>> Stashed changes
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where((exposure > 0) & (exposure >= min_exposure), deaths / exposure, np.nan)

@@ -71,7 +71,7 @@ def predict_python(nn_model, sex_counts: dict[int, int], deciles: list[float], a
 def main() -> None:
     train, _, models, _ = fit_models()
     for key, nn_model in train_neural.NETS.items():
-        print(f"== {train_neural.NETWORKS[key][0]}")
+        print(f"== {train_neural.LABELS[key]}")
         export_network(key, nn_model, train, models)
 
 
@@ -89,8 +89,10 @@ def pooled_hazard(nn_model, train: pd.DataFrame, models: dict) -> list:
 
 def export_network(key: str, nn_model, train: pd.DataFrame, models: dict) -> None:
     """predictor.json for the standard network, predictor_<key>.json for the others."""
-    feats = list(model.FEATURES)
-    assert feats == ["birth_decade", "male", "income_poverty_ratio"], feats
+    # The network's own inputs: all three, or none for an age-only network (chi^2 experiment);
+    # the website's predictor passes only the inputs a network has, by name
+    feats = list(nn_model.features)
+    assert set(feats) <= {"birth_decade", "male", "income_poverty_ratio"}, feats
 
     mlp = nn_model.net.mlp
     to_list = lambda t: np.round(t.detach().cpu().numpy().astype(float), 7).tolist()
@@ -105,9 +107,10 @@ def export_network(key: str, nn_model, train: pd.DataFrame, models: dict) -> Non
     refs = []
     for age, sex, income in REFERENCE_CASES:
         S = predict_python(nn_model, sex_counts, deciles, age, sex, income)
+        med = float(model.age_at_death_quantiles(S[None], age)[0, 1])  # NaN: over half alive at the last age
         refs.append({"age": age, "sex": sex, "income": income,
                      "survival": [round(float(v), 6) for v in S],
-                     "median": round(float(model.age_at_death_quantiles(S[None], age)[0, 1]), 3),
+                     "median": None if np.isnan(med) else round(med, 3),
                      "expectancy": round(float(model.life_expectancy(S[None], age)[0]), 3)})
         print(f"  reference age {age}, sex {sex}, income {income}: median {refs[-1]['median']}, "
               f"expectancy {refs[-1]['expectancy']}")
@@ -122,7 +125,7 @@ def export_network(key: str, nn_model, train: pd.DataFrame, models: dict) -> Non
                   f"{'cohort' if cohort else 'period'}: {v:.2f}")
 
     write_json("predictor" if key == "standard" else f"predictor_{key}", {
-        "model_id": key, "model_label": train_neural.NETWORKS[key][0],
+        "model_id": key, "model_label": train_neural.LABELS[key],
         "current_year": CURRENT_YEAR,
         "data_years": list(train_neural.DATA_YEARS),  # calendar years with training data
         "age_min": model.AGE_MIN, "age_max": model.AGE_MAX,

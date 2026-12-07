@@ -77,7 +77,11 @@ export function predictSurvival(d: PredictorData, p: Person): number[] {
   return Array.from(total, (v) => v / weight);
 }
 
-const standardise = (d: PredictorData, raw: number[]) => raw.map((v, i) => (v - d.feature_mean[i]) / d.feature_std[i]);
+/** The network's own inputs, standardised, picked by name from [birth decade, male, income]: all
+ *  three for most networks, none for an age-only one (it then ignores sex, income and birth year). */
+const NAMES = ["birth_decade", "male", "income_poverty_ratio"];
+const standardise = (d: PredictorData, raw: number[]) =>
+  d.features.map((f, i) => (raw[NAMES.indexOf(f)] - d.feature_mean[i]) / d.feature_std[i]);
 
 /** Expected age at death at `age` in calendar `year`, PERIOD style: every later age at that
  *  year's risk (as official life tables do). Unknown income: yearly death probability averaged

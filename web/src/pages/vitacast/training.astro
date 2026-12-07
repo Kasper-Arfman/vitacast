@@ -9,8 +9,9 @@ import t from "../../data/training.json";
   <p>
     Each network is trained on all sources at once: the NHANES, NHIS and NHEFS surveys (adults)
     and counted US deaths of children (CDC). The UN life tables are not trained on: they are the
-    test on the Validation tab. Every source steers the network equally, whatever its size (see
-    Pull below). Every network starts from the age-only network of the
+    test on the Validation tab. The data are weighted to the US population: every survey
+    person-year counts for the Americans of its age band and sex it stands for, and the CDC
+    counts (every US child) weigh their true size. Every network starts from the age-only network of the
     <a href="/vitacast/pretraining/">Pre-training</a> tab, with every input effect at 0.
     {t.meta.test_mode && <span class="badge">test mode</span>}
   </p>
@@ -18,7 +19,6 @@ import t from "../../data/training.json";
   <div class="card picker">
     <label for="model">Model</label>
     <select id="model"></select>
-    <span id="model-note" class="hint"></span>
   </div>
 
   <h3>Fit to the data, by age</h3>
@@ -75,8 +75,7 @@ import t from "../../data/training.json";
       ...(f.un ? [{ label: "UN (not trained on)", y: f.un.map(log), color: UN_COLOR }] : []),
       ...(f.pooled ? [{ label: "Network", y: f.pooled.predicted.map(log), color: COLORS[0], dashed: true, connect: true }] : []),
     ];
-    const all = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
-    const yMin = Math.floor(Math.max(Math.min(...all), -5)), yMax = Math.ceil(Math.max(...all));
+    const yMin = -4, yMax = 0;  // fixed: 0.01% to 100% per year (log), ticks at each power of 10
     el.innerHTML = "<b>Risk of dying within the year, by age: data (solid) and network (dashed)</b>" + lineChart(
       f.ages, lines.map((l) => ({ ...l, y: l.y.map((v) => (v === null ? null : Math.max(v, yMin))) })),
       { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax, height: 380,
@@ -84,12 +83,11 @@ import t from "../../data/training.json";
   }
 
   const render = (t: Run) => {
-    document.getElementById("model-note")!.textContent = `loss = ${lossText(t)}`;
     renderFit(t.fit_by_age);
     renderTraining(t);
   };
   const select = document.getElementById("model") as HTMLSelectElement;
-  select.innerHTML = runs.map((t, i) => `<option value="${i}">${t.model ?? "Neural network"}</option>`).join("");
+  select.innerHTML = runs.map((t, i) => `<option value="${i}">${t.model ?? "CrossEnt"}</option>`).join("");
   // Same model as chosen on the other tabs, if it is here
   const chosen = localStorage.getItem("vitacast-model");
   const idx = runs.findIndex((t) => t.model_id === chosen);

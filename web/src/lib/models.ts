@@ -11,7 +11,7 @@ const files = import.meta.glob<Data>("../data/predictor*.json", { eager: true, i
 // Max-entropy temperature from the label ("... T=0.01)"); the standard network has T = 0
 const temperature = (label: string) => +(label.match(/T=([\d.e-]+)/)?.[1] ?? 0);
 export const MODELS: Model[] = Object.values(files)
-  .map((d) => ({ id: d.model_id ?? "standard", label: d.model_label ?? "Neural network", data: d }))
+  .map((d) => ({ id: d.model_id ?? "standard", label: d.model_label ?? "CrossEnt", data: d }))
   .sort((a, b) => temperature(a.label) - temperature(b.label));  // standard first, then by increasing T
 
 const KEY = "vitacast-model";

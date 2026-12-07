@@ -48,36 +48,33 @@ const KPIS: Kpi[] = [
 ];
 // Overfitting: smallest absolute gap is best
 const score = (k: Kpi, m: (typeof ev.models)[number]) => (k.label === "Test − train" ? Math.abs(k.get(m)) : k.get(m));
+// Only the networks are compared (the life table and Cox model are left out)
+const shown = ev.models.filter((m) => !m.name.startsWith("Life table") && m.name !== "Cox");
 const bestOf = (k: Kpi) => {
-  const vals = ev.models.map((m) => score(k, m)).filter((x) => Number.isFinite(x));
+  const vals = shown.map((m) => score(k, m)).filter((x) => Number.isFinite(x));
   return k.better === "low" ? Math.min(...vals) : Math.max(...vals);
 };
 const isBest = (k: Kpi, m: (typeof ev.models)[number]) => k.better !== null && score(k, m) === bestOf(k);
 const wins = (m: (typeof ev.models)[number]) => KPIS.filter((k) => isBest(k, m)).length;
 const groups = [...new Set(KPIS.map((k) => k.group))];
-// Column order: life table, Cox, then the networks: standard (T = 0) and max. entropy by increasing T
-const order = (name: string) => {
-  if (name.startsWith("Life table")) return -2;
-  if (name === "Cox") return -1;
-  const t = name.match(/T=([\d.e-]+)/);
-  return t ? +t[1] : 0;
-};
-const ranked = [...ev.models].sort((a, b) => order(a.name) - order(b.name));
+// Column order: CrossEnt (T = 0), then MaxEnt by increasing T
+const order = (name: string) => +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0);
+const ranked = [...shown].sort((a, b) => order(a.name) - order(b.name));
 const nKpi = KPIS.filter((k) => k.better).length;
-// Short column names: "Neural network" -> "NN", "Neural network (max. entropy, T=0.1)" -> "NN (T=0.1)"
-const short = (name: string) => name.replace(/^Neural network \(max\. entropy, (T=[^)]+)\)$/, "NN ($1)")
-  .replace(/^Neural network$/, "NN");
+// Column names: the models' own names (CrossEnt, MaxEnt (T=…))
+const short = (name: string) => name;
 ---
 
 <VitacastLayout title="Compare models">
   <h2>Which model is best?</h2>
   <p>
-    Every model scored on every KPI: test set of {ev.n_test.toLocaleString("en")} people
+    Every neural network scored on every KPI (the life table and Cox model are on the
+    <a href="/vitacast/validation/">Validation</a> tab): test set of {ev.n_test.toLocaleString("en")} people
     ({ev.deaths_test.toLocaleString("en")} deaths) that no model saw during training, plus the
     checks against official numbers. <b>Bold green</b> = best in that row (↓ lower is better,
     ↑ higher is better). Details per KPI on the <a href="/vitacast/validation/">Validation</a> tab
-    (click a KPI name). NN = neural network; NN (T=…) = the maximum-entropy network trained
-    with that temperature T.
+    (click a KPI name). CrossEnt = the network trained on cross-entropy; MaxEnt (T=…) = the
+    network trained on cross-entropy − T × entropy (see the <a href="/vitacast/model/">Models</a> tab).
   </p>
 
   <div class="scroll">
@@ -126,8 +123,7 @@ const short = (name: string) => name.replace(/^Neural network \(max\. entropy, (
   <p class="note">
     Entropy: the highest value is marked best (the model that assumes least, in line with the
     maximum-entropy principle). A wider prediction is only worth it if it costs little accuracy,
-    which is what the loss at T weighs. The life table and Cox have no trend over
-    calendar years, so they cannot follow the UN numbers over time. No single model needs to win
+    which is what the loss at T weighs. No single model needs to win
     every column; the self-consistency check also depends on things no model is trained on
     (migration), and for children it is partly in-sample (CDC child deaths 1995–2019 are training
     data). Generated {ev.meta.generated_at}.

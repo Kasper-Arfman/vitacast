@@ -64,7 +64,7 @@ def main() -> None:
             for key, net in train_neural.NETS.items():
                 q = q_model if key == "standard" else external.period_hazards(net, pop, year)
                 ranked = external.closest_locations(q, un_year[un_year["sex"] == sex], COMPARE_AGES, top=10_000)
-                networks[train_neural.NETWORKS[key][0]] = {
+                networks[train_neural.LABELS[key]] = {
                     "qx": [round(float(v), 6) for v in q],
                     "remaining_life_expectancy": {str(a): round(external.remaining_life_expectancy(q, a), 2) for a in EX_AGES},
                     "usa_rank": int(ranked.query("location == 'United States of America'").index[0]) + 1,

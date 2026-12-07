@@ -1,181 +1,161 @@
 ---
+// Models tab: one tab per model, how it works and how it compares (no data, no curves).
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
-import LineChart from "../../components/LineChart.astro";
-import cox from "../../data/model_baseline.json";
 import nn from "../../data/model_neural.json";
+import t from "../../data/training.json";
 
-const AGE_COLORS: Record<number, string> = { 20: "#8e5bb5", 40: "#3a8f6b", 60: "#e07a2e", 80: "#13294d" };
-const FIRST = 20; // charts start at the youngest example age
-const ages = Array.from({ length: nn.age_max - FIRST + 1 }, (_, i) => FIRST + i);
-// Curves start at each person's current age; pad earlier ages with 1 (alive today).
-const pad = (from: number, s: number[]) => [...Array(from - FIRST).fill(1), ...s];
-const curveLines = (sex: string) => nn.examples.filter((e) => e.sex === sex).flatMap((e) => [
-  { label: `${e.age} neural`, y: pad(e.age, e.neural.survival), color: AGE_COLORS[e.age] },
-  { label: `${e.age} Cox`, y: pad(e.age, e.cox.survival), color: AGE_COLORS[e.age], dashed: true },
-]);
-
-const models = Object.entries(nn.results);
-const bestOf = (k: "cross_entropy_test" | "c_index_test", low: boolean) =>
-  (low ? Math.min : Math.max)(...models.map(([, r]) => r[k]));
-const fmt = (v: number | null) => (v === null ? `> ${nn.age_max}` : v.toFixed(1));
-
-// Forest plot of Cox hazard ratios on a log scale
-const fw = 560, rowH = 36, left = 250, plotW = fw - left - 20, lo = 0.5, hi = 2;
-const fx = (v: number) => left + (Math.log(v / lo) / Math.log(hi / lo)) * plotW;
-const fh = cox.hazard_ratios.length * rowH + 30;
-const fmtP = (p: number) => (p < 0.001 ? "< 0.001" : p.toFixed(3));
+// The trained MaxEnt temperatures, from the training records (scripts/train_neural.py)
+const runs = Object.values(import.meta.glob<{ maxent_T?: number }>("../../data/training*.json",
+  { eager: true, import: "default" }));
+const Ts = [...new Set(runs.map((r) => r.maxent_T ?? 0).filter((T) => T > 0))].sort((a, b) => a - b);
+const s = t.settings;
+const TABS = [["crossent", "CrossEnt"], ["maxent", "MaxEnt"], ["lifetable", "Life table"], ["cox", "Cox"]];
 ---
 
-<VitacastLayout title="Model">
-  <h2>Survival by age</h2>
+<VitacastLayout title="Models">
+  <h2>The models</h2>
   <p>
-    The core model is a neural network that predicts, for every year of age from {18} to
-    {nn.age_max - 1}, the risk of dying during that year. Chaining those risks gives a full
-    survival curve from any age, and with it the distribution of the age at death.
-    {nn.meta.test_mode && <span class="badge">test mode</span>}
+    Every model answers the same question: for a person with a given birth year, sex and income,
+    what is the risk of dying in each year of age? Chaining those yearly risks gives the chance
+    to still be alive at every later age, and from it the distribution of the age at death. The
+    neural networks are named after the objective they are trained on. How they score is on the
+    <a href="/vitacast/compare/">Compare</a> and <a href="/vitacast/validation/">Validation</a>
+    tabs, and how well they reproduce the historical data on the <a href="/vitacast/fit/">Fit</a> tab.
   </p>
 
-  <table class="summary">
-    <thead>
-      <tr><th>Alive today ({nn.current_year})</th><th>Born</th><th>Median age at death</th>
-        <th>80% range</th><th>Life expectancy</th><th>Cox median</th></tr>
-    </thead>
-    <tbody>
-      {nn.examples.map((e) => (
-        <tr>
-          <td>{e.label}</td><td>{e.born}</td>
-          <td><b>{fmt(e.neural.median)}</b></td>
-          <td>{fmt(e.neural.p10)} – {fmt(e.neural.p90)}</td>
-          <td>{e.neural.expectancy}</td>
-          <td>{fmt(e.cox.median)}</td>
-        </tr>
-      ))}
-    </tbody>
-  </table>
-  <p class="note">
-    Income-to-poverty ratio fixed at the median ({nn.income_ratio}). "80% range": 10% die before the
-    first age, 10% after the second. For comparison, official US life tables (2019) give a life
-    expectancy at 40 of about 82.6 for women and 78.6 for men.
-  </p>
+  <nav class="tabs" role="tablist">
+    {TABS.map(([id, label], i) => <button role="tab" data-tab={id} class:list={{ active: i === 0 }}>{label}</button>)}
+  </nav>
 
-  <div class="card">
-    <LineChart x={ages} lines={curveLines("Female")} xLabel="Age" yLabel="Probability still alive"
-      title="Women alive today at 20, 40, 60, 80: neural (solid) vs Cox (dashed)" />
-  </div>
-  <div class="card">
-    <LineChart x={ages} lines={curveLines("Male")} xLabel="Age" yLabel="Probability still alive"
-      title="Men alive today at 20, 40, 60, 80: neural (solid) vs Cox (dashed)" />
-  </div>
-
-  <h2>How the model works</h2>
-  <ul>
-    <li>
-      <b>Age is the time axis.</b> Each participant is an observation window on it: from their age at
-      the exam until death or the end of follow-up (2019). Thousands of overlapping windows together
-      cover ages 18 to {nn.age_max}.
-    </li>
-    <li>
-      <b>Inputs:</b> sex, income, and <b>birth year</b>. Birth year plus age gives the calendar year,
-      so the model can learn how mortality at each age changes over time and between generations.
-    </li>
-    <li>
-      <b>Training data:</b> {Object.entries(nn.training_data.people_per_source).map(([s, n]) =>
-      `${(n as number).toLocaleString("en")} ${s}`).join(", ")} participants
-      {nn.training_data.cells > 0 && <>, plus {nn.training_data.cells.toLocaleString("en")} cells of counted deaths
-        ({Object.entries((nn.training_data as any).cells_per_source ?? {}).map(([s, n]) => `${n} ${s}`).join(", ")})</>},
-      covering calendar years {nn.training_data.data_years[0]}–{nn.training_data.data_years[1]}.
-      {nn.training_data.equal_sampling && <>For this test case every source contributes the same
-      number of people, spread as evenly as possible over birth decade, sex and income, so no
-      source and no common kind of person dominates. </>}
-      The surveys are of adults living at home. The UN's official US life tables are <b>not</b>
-      trained on: they are kept to test whether the survey data reproduce the official averages
-      (Validation tab).
-    </li>
-    <li>
-      <b>Network:</b> {nn.architecture}. No age curve is assumed: an age-only network first learns
-      the shape of mortality by age from scratch (see Pre-training), and this network starts from
-      it with every input effect at 0. Trained with cross-entropy on
-      {nn.device === "cuda" ? "GPU" : "CPU"}, {nn.epochs} epochs.
-    </li>
-  </ul>
-  <p class="note">
-    <b>Limits.</b> The survey data run to {nn.training_data.data_years[1]}. Predictions for later
-    years (e.g. a 40-year-old dying around 2066) extend the trend the network learned from the
-    data; nothing about future improvement is assumed by hand. Children (under 18) are not in
-    the surveys: their risks are learned from counted US deaths (CDC: infants 1995–2019, ages
-    1–17 1999–2019), which have no income. People whose age
-    NHANES top-codes (80+ or 85+) are left out, since their exact age is unknown. Above ~95 there
-    are few observations, so the curve's tail is uncertain.
-  </p>
-
-  <h2>Neural network vs benchmarks</h2>
-  <table class="summary">
-    <thead><tr><th>Model</th><th>Cross-entropy (test) ↓</th><th>Cross-entropy (train)</th><th>C-index (test) ↑</th></tr></thead>
-    <tbody>
-      {models.map(([name, r]) => (
-        <tr>
-          <td>{name}</td>
-          <td class:list={{ best: r.cross_entropy_test === bestOf("cross_entropy_test", true) }}>{r.cross_entropy_test}</td>
-          <td>{r.cross_entropy_train}</td>
-          <td class:list={{ best: r.c_index_test === bestOf("c_index_test", false) }}>{r.c_index_test}</td>
-        </tr>
-      ))}
-    </tbody>
-  </table>
-  <p class="note">
-    Cross-entropy: how much probability the model gave to what actually happened (lower = better).
-    C-index: how often the model correctly ranks who dies first within 10 years of the exam.
-    The life table knows only age, and is the reference every model must beat. See also the
-    <a href="/vitacast/validation/">Validation</a> tab.
-  </p>
-
-  <div class="card">
-    <figure>
-      <figcaption>Cox benchmark: hazard ratios (95% confidence interval)</figcaption>
-      <svg viewBox={`0 0 ${fw} ${fh}`} class="forest">
-        {[0.5, 1, 2].map((t) => (
-          <g>
-            <line x1={fx(t)} x2={fx(t)} y1="0" y2={fh - 24} class={t === 1 ? "ref" : "grid"} />
-            <text x={fx(t)} y={fh - 8} class="tick" text-anchor="middle">{t}×</text>
-          </g>
-        ))}
-        {cox.hazard_ratios.map((h, i) => {
-          const y = i * rowH + rowH / 2;
-          return (
-            <g>
-              <text x="0" y={y} class="label" dominant-baseline="middle">{h.feature}</text>
-              <line x1={fx(h.lo)} x2={fx(h.hi)} y1={y} y2={y} class="ci" />
-              <circle cx={fx(h.hr)} cy={y} r="5" class="dot">
-                <title>HR {h.hr} ({h.lo}–{h.hi}), p {fmtP(h.p)}</title>
-              </circle>
-              <text x={fx(h.hr)} y={y - 10} class="val" text-anchor="middle">{h.hr}</text>
-            </g>
-          );
-        })}
-      </svg>
-    </figure>
-    <p class="note">
-      Risk at the same age, relative to the reference. Above 1 = higher risk. Age itself has no
-      ratio here: it is the time axis.
+  <section data-panel="crossent" class="panel active">
+    <h3>CrossEnt: maximum likelihood</h3>
+    <p class="objective">minimise &nbsp; <b>cross-entropy</b> = − log P(what actually happened)</p>
+    <p>
+      A neural network ({nn.architecture}) that predicts a risk of dying for every year of age
+      from birth year, sex and income. It is trained to make what actually happened as probable
+      as possible: for every survey participant, the probability of surviving each year they
+      were followed and, if they died, of dying in the year they did; for every CDC count of
+      child deaths, the probability of exactly that number of deaths among that many children.
+      Birth year plus age gives the calendar year, so the network can learn how mortality
+      changed over time and between generations.
     </p>
-  </div>
+    <ul>
+      <li><b>Data weighting.</b> {s.population_weights
+        ? "Weighted to the US population: every survey person-year counts for the Americans of its age band and sex it stands for, and the CDC counts (every US child) weigh their true size."
+        : "Every data source steers the network equally."}</li>
+      <li><b>Start.</b> From the age-only network of the <a href="/vitacast/pretraining/">Pre-training</a>
+        tab, with every input effect at 0. No shape of mortality by age is assumed: not
+        Gompertz, not proportional hazards.</li>
+      <li><b>Training.</b> Adam, full batch, learning rate {s.learning_rate}. 15% of the training data is held
+        out; the selected model is the one with the lowest held-out loss. Training stops after
+        {s.patience.toLocaleString("en")} epochs without improvement, or after {s.max_minutes} minutes.</li>
+    </ul>
+    <h4>How it compares</h4>
+    <ul>
+      <li><b>vs MaxEnt:</b> the same network, data and training: MaxEnt with T = 0. CrossEnt
+        takes every pattern in the data at face value, also where the data are thin. It is
+        sharpest where there are many data, and can be overconfident where there are few (very old
+        ages, combinations of inputs nobody in the data has, calendar years after the data).</li>
+      <li><b>vs Cox:</b> no proportional hazards. The effect of income or birth year may differ by
+        age, and the inputs may interact.</li>
+      <li><b>vs the life table:</b> uses birth year, sex and income, and learns the trend over time.</li>
+    </ul>
+  </section>
 
-  <p class="note">Generated {nn.meta.generated_at}</p>
+  <section data-panel="maxent" class="panel">
+    <h3>MaxEnt: maximum entropy</h3>
+    <p class="objective">minimise &nbsp; <b>cross-entropy − T × entropy</b></p>
+    <p>
+      The same network as CrossEnt, with one extra term. <b>Entropy</b> measures how spread out a
+      predicted age at death is (in nats): high entropy = deaths spread over many ages (unsure),
+      low = concentrated (confident). It is measured at {s.maxent_points?.toLocaleString("en")}
+      random points spread uniformly over every input and every starting age, also combinations
+      nobody in the data has, and drawn afresh every epoch. Subtracting T × entropy rewards
+      spread: becoming more confident costs T per nat, so the network only narrows a prediction
+      where the data pay for it. Where the data say nothing, the prediction stays wide, instead of
+      extrapolating a pattern with confidence. There is no reference curve: the prior is uniform.
+    </p>
+    <ul>
+      <li><b>T</b> sets the price of confidence: how much cross-entropy one nat of entropy is worth.
+        T = 0 is CrossEnt; larger T gives wider predictions. Trained: {Ts.map((T) => `T = ${T}`).join(", ")}.</li>
+      <li><b>Selection.</b> The held-out loss is the same objective: cross-entropy − T × entropy,
+        the entropy at one fixed set of random points. Entropy counts as good there too.</li>
+      <li>Data, weighting, start and training as for CrossEnt.</li>
+    </ul>
+    <h4>How it compares</h4>
+    <ul>
+      <li><b>vs CrossEnt:</b> a slightly worse cross-entropy on the data it was trained to fit, in
+        exchange for wider, more honest predictions where data are lacking. Whether that is worth it
+        is what "Loss at T" on the <a href="/vitacast/compare/">Compare</a> tab weighs: the same
+        objective, measured on the test set.</li>
+      <li><b>vs Cox and the life table:</b> as CrossEnt.</li>
+    </ul>
+  </section>
+
+  <section data-panel="lifetable" class="panel">
+    <h3>Life table: age only</h3>
+    <p class="objective">the observed survival by age (Kaplan–Meier with delayed entry)</p>
+    <p>
+      One survival curve for everyone, from the training survey participants: at every age, the
+      share of those observed at that age who died. Each person counts from the age they entered
+      the survey (delayed entry). Beyond the oldest observed age it is extended with a Gompertz
+      curve. Birth year, sex and income are ignored, and there is no trend over time.
+    </p>
+    <h4>How it compares</h4>
+    <ul>
+      <li>The reference every model must beat: what can be said from age alone. It is not on the
+        Compare tab; it is on the Validation tab.</li>
+      <li>Trained on the survey participants only (adults, unweighted), not on the CDC counts of
+        child deaths.</li>
+    </ul>
+  </section>
+
+  <section data-panel="cox" class="panel">
+    <h3>Cox: proportional hazards</h3>
+    <p class="objective">maximise the partial likelihood &nbsp; (risk = baseline(age) × e<sup>β·inputs</sup>)</p>
+    <p>
+      The classic survival model, with age as the time axis. A baseline risk by age, learned from
+      the data without assuming a shape, is multiplied by one factor per input: birth year, sex
+      and income. The factors are the same at every age (proportional hazards), and each input
+      acts on the log of the risk in a straight line. Beyond the oldest observed age the baseline
+      is extended with a Gompertz curve.
+    </p>
+    <h4>How it compares</h4>
+    <ul>
+      <li><b>vs the networks:</b> far fewer assumptions there. Under Cox, being poor raises the risk by
+        the same factor at 20 and at 90, and the trend over birth years is a straight line in the
+        log-risk. The networks learn such shapes from the data.</li>
+      <li>Easy to read: each input has one hazard ratio. Trained on the survey participants only
+        (adults, unweighted). It is not on the Compare tab; it is on the Validation tab.</li>
+    </ul>
+  </section>
+
+  <p class="note">
+    <b>Limits of every model.</b> The surveys describe adults living at home (no nursing homes),
+    followed up to {nn.training_data.data_years[1]}. Children's risks come from counted US deaths (CDC,
+    infants 1995–2019, ages 1–17 1999–2019), which have no income. Predictions for calendar years
+    after the data extend what was learned; nothing about future improvement is assumed by hand.
+  </p>
 </VitacastLayout>
 
+<script>
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".tabs button")];
+  const show = (id: string) => {
+    buttons.forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+    document.querySelectorAll<HTMLElement>(".panel").forEach((p) => p.classList.toggle("active", p.dataset.panel === id));
+  };
+  buttons.forEach((b) => b.addEventListener("click", () => { show(b.dataset.tab!); history.replaceState(null, "", `#${b.dataset.tab}`); }));
+  if (location.hash && buttons.some((b) => b.dataset.tab === location.hash.slice(1))) show(location.hash.slice(1));
+</script>
+
 <style>
-  .summary { border-collapse: collapse; margin: 8px 0; }
-  .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; }
-  .summary th { color: #13294d; }
-  .summary .best { font-weight: 700; color: #3a8f6b; }
-  figure { margin: 0; }
-  figcaption { font-weight: 600; margin-bottom: 6px; }
-  .forest { width: 100%; max-width: 560px; height: auto; display: block; }
-  .forest .grid { stroke: #e6e6e6; }
-  .forest .ref { stroke: #999; stroke-dasharray: 4 3; }
-  .forest .tick { font-size: 12px; fill: #666; }
-  .forest .label { font-size: 13px; fill: #222; }
-  .forest .ci { stroke: #13294d; stroke-width: 2; }
-  .forest .dot { fill: #13294d; }
-  .forest .val { font-size: 11px; fill: #13294d; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; border-bottom: 2px solid #13294d; margin: 16px 0 0; }
+  .tabs button { font: inherit; padding: 8px 18px; border: 1px solid #ccd; border-bottom: none; border-radius: 8px 8px 0 0;
+    background: #f3f5f9; color: #13294d; cursor: pointer; }
+  .tabs button.active { background: #13294d; color: #fff; font-weight: 600; }
+  .panel { display: none; padding: 4px 2px 8px; }
+  .panel.active { display: block; }
+  .objective { font-family: ui-monospace, Consolas, monospace; background: #f3f5f9; border-left: 3px solid #13294d;
+    padding: 8px 12px; display: inline-block; }
+  h4 { color: #13294d; margin-bottom: 4px; }
 </style>

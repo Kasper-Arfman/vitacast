@@ -2,6 +2,10 @@
 
 Run:  .venv\\Scripts\\python scripts\\build_all.py            (analysis + website build)
       .venv\\Scripts\\python scripts\\build_all.py --no-web   (analysis only)
+      .venv\\Scripts\\python scripts\\build_all.py --only 2b,P1   (just these steps + website)
+      .venv\\Scripts\\python scripts\\build_all.py --retrain standard,maxent   (retrain these models)
+
+Trained models are stored in models/ and used as stored; they are only retrained with --retrain.
 
 Each step reads cached raw data when available, so re-runs are fast.
 Add new steps to STEPS as the project grows.
@@ -19,6 +23,7 @@ import train_neural
 import validate_models
 import evaluate_models
 import export_predictor
+import export_fit
 import export_life_tables
 import export_births
 import validate_external
@@ -33,11 +38,14 @@ STEPS = [
     ("4a  UN life tables", export_life_tables.main),
     ("4c  births per year", export_births.main),
     ("2a  baseline Cox model", train_baseline.main),
-    ("2b  neural network", train_neural.main),
+    ("2b  neural networks (CrossEnt, MaxEnt)", train_neural.main),
+    # As soon as the models exist they go to the website's Predict tab; the slower checks follow.
+    ("P1  predictor for website", export_predictor.main),
+    ("T   test: browser predictor matches Python", lambda: test_predictor()),
+    ("F   fit to the historical data (Fit tab)", export_fit.main),
     ("3a  validation", validate_models.main),
     ("3b  evaluation (Validation tabs)", evaluate_models.main),
     ("4b  external check vs UN", validate_external.main),
-    ("P1  predictor for website", export_predictor.main),
 ]
 
 
@@ -61,18 +69,22 @@ def build_web() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-web", action="store_true", help="skip the website build")
+    parser.add_argument("--only", help="run only these steps, by code, e.g. --only 2b,P1 "
+                                       "(the others' outputs on disk are kept; models come from models/)")
+    train_neural.retrain_arg(parser)
     args = parser.parse_args()
+    train_neural.apply_retrain(args)
     sys.stdout.reconfigure(line_buffering=True)  # keep our output in order with npm's
 
+    only = {c.strip() for c in args.only.split(",")} if args.only else None
     config.summary()
     for name, step in STEPS:
+        if only is not None and name.split()[0] not in only:
+            continue
         print(f"\n===== step {name} =====")
         t0 = time.perf_counter()
         step()
         print(f"----- step {name} done in {time.perf_counter() - t0:.1f}s")
-
-    print("\n===== test: browser predictor matches Python =====")
-    test_predictor()
 
     if not args.no_web:
         print("\n===== website build =====")

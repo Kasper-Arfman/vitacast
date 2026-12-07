@@ -1,0 +1,23 @@
+{
+  "id": "age_only",
+  "label": "Age only (pre-training)",
+  "settings": {
+    "features": [],
+    "maxent_T": 0.0,
+    "maxent_points": 4096,
+    "patience": 1000,
+    "max_minutes": 1,
+    "cells_weight": 1.0,
+    "min_pull": 0.05,
+    "equal_pull": false,
+    "seed": 42,
+    "start": null,
+    "equal_sampling": true,
+    "child_years": [
+      1995,
+      2019
+    ],
+    "population_weights": true
+  },
+  "trained_at": "2026-12-05 16:25"
+}

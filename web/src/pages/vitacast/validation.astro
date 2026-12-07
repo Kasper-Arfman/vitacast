@@ -14,7 +14,7 @@ const TABS = [
 ];
 
 const COLORS: Record<string, string> = {
-  "Cox": "#e07a2e", "Neural network": "#13294d", "Life table (age only)": "#9a9a9a",
+  "Cox": "#e07a2e", "CrossEnt": "#13294d", "Life table (age only)": "#9a9a9a",
 };
 // Maximum-entropy networks: one green per T, darker for larger T
 const maxentTs = [...new Set(ev.models.map((m) => m.name.match(/T=([\d.e-]+)/)?.[1]).filter(Boolean))]
@@ -25,7 +25,7 @@ const color = (name: string) => {
   const T = name.match(/T=([\d.e-]+)/)?.[1];
   return T !== undefined ? GREENS[Math.min(maxentTs.indexOf(Number(T)), GREENS.length - 1)] : "#8e44ad";
 };
-const short = (name: string) => name.replace("Neural network", "Network");
+const short = (name: string) => name;
 const brier = Object.fromEntries(v.models.map((m) => [m.name, m]));
 const models = ev.models;
 const sources = Object.keys(models[0].per_source.test);
@@ -115,7 +115,7 @@ const extLast = ext.results.filter((r) => r.year === ext.years[ext.years.length 
 // Every trained network (older external.json: only the standard one)
 type NetResult = { qx: number[]; remaining_life_expectancy: Record<string, number>; usa_rank: number; closest: string[] };
 const netsOf = (r: (typeof ext.results)[number]): Record<string, NetResult> => (r as any).networks ?? {
-  "Neural network": { qx: r.qx_model, usa_rank: r.usa_rank, closest: r.closest.map((c) => c.location),
+  "CrossEnt": { qx: r.qx_model, usa_rank: r.usa_rank, closest: r.closest.map((c) => c.location),
     remaining_life_expectancy: Object.fromEntries(Object.entries(r.remaining_life_expectancy).map(([a, e]) => [a, e.model])) } };
 const netNames = Object.keys(netsOf(ext.results[0]));
 const extLines = (r: (typeof ext.results)[number]) => [

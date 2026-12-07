@@ -82,7 +82,7 @@ import un from "../../data/un_us_life_expectancy.json";
     forecast. With income provided, the lines describe people at that income level, so they will
     not match the UN line for the whole population.
   </p>
-  <p class="note">The neural network runs in your browser. Statistical estimates, not medical advice.</p>
+  <p class="note">The chosen network runs in your browser. Statistical estimates, not medical advice.</p>
 </VitacastLayout>
 
 <script>
@@ -160,7 +160,7 @@ import un from "../../data/un_us_life_expectancy.json";
     const cMin = Math.floor((Math.min(...cohort) - 0.5) / 5) * 5;
     const cMax = Math.ceil((Math.max(...cohort) + 0.5) / 5) * 5;
     $("prediction").innerHTML = `<b>Age that ${who} can expect to reach, by calendar year</b>` +
-      lineChart(YEARS, [{ label: "Neural network: prediction", y: cohort, color: "#13294d" }], {
+      lineChart(YEARS, [{ label: `${d.model_label ?? "CrossEnt"}: prediction`, y: cohort, color: "#13294d" }], {
         xLabel: "Calendar year", yLabel: "Expected age at death", yMin: cMin, yMax: cMax,
         yFormat: (v: number) => v.toFixed(0),
         markers: [{ x: cy, label: "today" }],
@@ -175,7 +175,7 @@ import un from "../../data/un_us_life_expectancy.json";
     const whoB = [sex ? (sex === "Female" ? "Women" : "Men") : "People",
       income !== undefined ? `with income ${income}× poverty line` : ""].filter(Boolean).join(" ");
     $("by-birth").innerHTML = `<b>${whoB}: expected age at death ${a0 ? `(alive at ${a0})` : "at birth"}, by birth year</b>` +
-      lineChart(YEARS, [{ label: "Neural network: prediction", y: byBirth, color: "#13294d" }], {
+      lineChart(YEARS, [{ label: `${d.model_label ?? "CrossEnt"}: prediction`, y: byBirth, color: "#13294d" }], {
         xLabel: "Birth year", yLabel: "Expected age at death", yMin: bMin, yMax: bMax,
         yFormat: (v: number) => v.toFixed(0),
       });
@@ -187,7 +187,7 @@ import un from "../../data/un_us_life_expectancy.json";
     ].map(tile).join("");
 
     $("chart").innerHTML = `<b>Official method: ${who}, by calendar year</b>` + lineChart(YEARS, [
-      { label: "Neural network", y: period, color: "#13294d", dashed: true },  // model dashed, UN (data) solid
+      { label: d.model_label ?? "CrossEnt", y: period, color: "#13294d", dashed: true },  // model dashed, UN (data) solid
       { label: income === undefined ? "UN, USA" : "UN, whole US population",
         y: obs, color: "#e07a2e" },
     ], {

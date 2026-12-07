@@ -1,13 +1,15 @@
 """Step 2b/2c: neural survival network on the age axis vs. Cox and a life table. Same data and split.
 
-Run:  .venv\\Scripts\\python scripts\\train_neural.py
-Trained networks are cached in data/processed/networks and reused while their settings, data
-and training code (neural.py, model.py) are unchanged. $env:VITACAST_RETRAIN = "1" retrains.
+Run:  .venv\\Scripts\\python scripts\\train_neural.py [--retrain standard,maxent | all]
+Every trained model is stored in models/ (<id>.pt + <id>.json) and always used as stored; a model
+is trained only if its file is missing, or when asked with --retrain. A newly trained network is
+put on the website right away (its Training page and Predict-tab file), before the next one trains.
 """
 
-import hashlib
+import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -29,10 +31,14 @@ UN_COUNTRY = "USA"          # UN life tables used for comparison
 EQUAL_SAMPLING = True
 SOURCES = ("NHANES", "NHIS", "NHEFS")  # with EQUAL_SAMPLING (pooled.SOURCES)
 CELLS_WEIGHT = 1.0          # cell weight = this x its person-years (1.0 = true size)
-PRETRAIN_MINUTES = 1       # time limit per pre-trained network (trained once, then cached)
-MAX_MINUTES = 1           # time limit per network trained on top of it
-MIN_PULL = 0.05             # every data source steers the network at least this much (neural.source_weights)
-EQUAL_PULL = True           # every data source (people and cells) steers the network equally
+PRETRAIN_MINUTES = 1       # time limit per pre-trained network (trained once, then stored in models/)
+MAX_MINUTES = 5           # time limit per network trained on top of it
+# Weighting: every survey person-year stands for the US population of its age band and sex
+# (pooled.population_weights: UN head counts of the data's calendar years, not their death rates);
+# the CDC counts are the population already and weigh their true size. Replaces EQUAL_PULL/MIN_PULL.
+POPULATION_WEIGHTS = True
+MIN_PULL = 0.05             # without population weights: every source steers at least this much
+EQUAL_PULL = not POPULATION_WEIGHTS  # without population weights: every source steers equally
 # Children (ages 0-17): counted deaths from CDC WONDER (cdc.py), only in these calendar years
 # (infants from 1995, ages 1-17 from 1999). Later years stay out: the UN's child death rates of
 # 2020-2023 (and before 1995) remain an independent test.
@@ -53,9 +59,10 @@ MAXENT_EXTRA_T = (0.01, 0.001)  # more maximum-entropy networks, to compare valu
 MAXENT_POINTS = 4096        # ~20% extra work per epoch next to the ~21,000 training people
 PATIENCE = 1000             # epochs without held-out improvement before stopping
 NETWORKS = {  # id: (label, T, starting point); "maxent" keeps its id so its cached network stays valid
-    "standard": ("Neural network", 0.0, "age_only"),
-    "maxent": (f"Neural network (max. entropy, T={MAXENT_T:g})", MAXENT_T, "age_only"),
-    **{f"maxent_{T:g}": (f"Neural network (max. entropy, T={T:g})", T, "age_only") for T in MAXENT_EXTRA_T},
+    # Named after their objective: CrossEnt = cross-entropy, MaxEnt = cross-entropy - T x entropy
+    "standard": ("CrossEnt", 0.0, "age_only"),
+    "maxent": (f"MaxEnt (T={MAXENT_T:g})", MAXENT_T, "age_only"),
+    **{f"maxent_{T:g}": (f"MaxEnt (T={T:g})", T, "age_only") for T in MAXENT_EXTRA_T},
 }
 EXAMPLES = [{"age": a, "sex": s} for a in (20, 40, 60, 80) for s in ("Female", "Male")]
 
@@ -105,68 +112,104 @@ def _fit_models():
           f"{'equal samples per source' if EQUAL_SAMPLING else 'NHANES'} + {n_cells:,} cells; "
           f"calendar years {DATA_YEARS[0]}-{DATA_YEARS[1]}; UN tables: validation only")
 
+    weights = None
+    if POPULATION_WEIGHTS:
+        weights, groups = pooled.population_weights(train, lifetables.cells(UN_COUNTRY, DATA_YEARS))
+        print(f"population weights: median {np.median(weights):,.0f} US person-years per survey person-year "
+              f"(range {weights.min():,.0f}-{weights.max():,.0f}, {len(groups)} age-band x sex groups)")
+
     models = {
         "Life table (age only)": model.LifeTable().fit(train),
         "Cox": model.Cox().fit(train, model.COX_FEATURES),
     }
-    data_hash = _hash(train, cells)
-    fingerprints: dict[str, str] = {}
-
     def get(key: str, label: str, inputs: list[str], T: float, start: str | None, minutes: float):
-        """Cached network: reused when its settings, data, training code and starting point
-        are unchanged; otherwise trained (from `start`, or from scratch) and saved."""
+        """The stored model models/<key>.pt if there is one (always used as is), else trained
+        (from `start`, or from scratch) and stored. Retrained only when asked (should_retrain)."""
         settings = {"features": inputs, "maxent_T": T, "maxent_points": MAXENT_POINTS,
                     "patience": PATIENCE, "max_minutes": minutes,
                     "cells_weight": CELLS_WEIGHT, "min_pull": MIN_PULL, "equal_pull": EQUAL_PULL,
-                    "seed": config.RANDOM_SEED,
-                    "start": start and fingerprints[start]}
-        fingerprints[key] = _hash(settings, data_hash, *CODE)
-        path = NET_CACHE / f"{key}_{fingerprints[key]}.pt"
-        if path.exists() and not RETRAIN:
+                    "seed": config.RANDOM_SEED, "start": start,
+                    "equal_sampling": EQUAL_SAMPLING, "child_years": list(CHILD_YEARS) if WITH_CHILDREN else None,
+                    "population_weights": POPULATION_WEIGHTS,
+                    "selection": "held-out loss (cross-entropy - T x entropy)"}
+        path = MODELS_DIR / f"{key}.pt"
+        if path.exists() and not should_retrain(key):
             net = neural.NeuralSurvival.load(path)
             net.cells = cells
-            print(f"{label}: loaded from cache ({path.name}; set VITACAST_RETRAIN=1 to retrain)")
+            stored = read_info(key).get("settings")
+            note = "" if stored in (None, settings) else (
+                f"  NOTE: the settings changed since it was trained ({changed(stored, settings)}); "
+                f"it is used as stored. To update it: build_all.py --retrain {key}")
+            print(f"{label}: loaded from models/{path.name}" + ("\n" + note if note else ""))
         else:
             t0 = time.perf_counter()
             init = start and PRE[start]
             net = neural.NeuralSurvival(inputs, maxent_T=T, maxent_points=MAXENT_POINTS,
                                         patience=PATIENCE, max_minutes=minutes).fit(
                 train, cells, CELLS_WEIGHT, min_pull=MIN_PULL, equal_pull=EQUAL_PULL, init=init,
-                init_label=start and f"pre-trained: {PRETRAINED[start][0]}")
+                init_label=start and f"pre-trained: {PRETRAINED[start][0]}", person_weights=weights)
             print(f"{label}: {net.epochs_run} epochs in {time.perf_counter() - t0:.1f}s, "
-                  f"best validation loss {net.best_val:.6f} ({net.stop_reason})")
-            NET_CACHE.mkdir(parents=True, exist_ok=True)
-            for old in NET_CACHE.glob(f"{key}_*.pt"):  # keep one network per id
-                old.unlink()
-            net.save(path)
+                  f"best validation loss {net.best_val:.6f} ({net.stop_reason}); stored in models/{path.name}")
+            store(key, net, label, settings)
         print("  loss weight per source: " + ", ".join(f"{k} {v:.1%}" for k, v in net.source_shares.items()))
         return net
 
+    trains = lambda key: should_retrain(key) or not (MODELS_DIR / f"{key}.pt").exists()
     for key, (label, inputs, start) in PRETRAINED.items():
+        new = trains(key)
         PRE[key] = get(key, label, inputs, 0.0, start, PRETRAIN_MINUTES)
+        if new:  # on the website straight away (Pre-training tab), not after every network
+            export_pretraining(train, PRE[key], key, models["Life table (age only)"])
     for key, (label, T, start) in NETWORKS.items():
+        new = trains(key)
+        LABELS[key] = label
         NETS[key] = models[label] = get(key, label, feats, T, start, MAX_MINUTES)
+        if new:
+            publish(key, NETS[key], train, models)
     return train, test, models, NETS["standard"]
 
 
-# Network cache: one file per network id, named by a fingerprint of everything that shapes it
-NET_CACHE = config.PROCESSED_DIR / "networks"
-RETRAIN = os.environ.get("VITACAST_RETRAIN", "0") == "1"  # 1: ignore the cache
-CODE = [Path(neural.__file__).read_bytes(), Path(model.__file__).read_bytes()]  # training code
+# Every trained model is stored in models/: <id>.pt (the network) and <id>.json (label, settings,
+# when it was trained). Stored models are always used as they are: a model is trained only if its
+# file is missing, or when asked with build_all.py / train_neural.py --retrain <ids|all> (or the
+# environment variable VITACAST_RETRAIN=<ids|all>).
+MODELS_DIR = config.PROJECT_ROOT / "models"
+LABELS: dict = {}  # network id -> label, for every network in NETS (trained or loaded)
 
 
-def _hash(*parts) -> str:
-    """Short fingerprint of DataFrames, bytes and JSON-able values."""
-    h = hashlib.sha256()
-    for p in parts:
-        if isinstance(p, pd.DataFrame):
-            h.update(pd.util.hash_pandas_object(p, index=False).to_numpy().tobytes())
-            h.update(",".join(map(str, p.columns)).encode())
-        elif isinstance(p, bytes):
-            h.update(p)
-        else:
-            h.update(json.dumps(p, sort_keys=True, default=str).encode())
-    return h.hexdigest()[:12]
+def should_retrain(key: str) -> bool:
+    asked = {k.strip() for k in os.environ.get("VITACAST_RETRAIN", "").split(",") if k.strip()}
+    return "all" in asked or key in asked
+
+
+def read_info(key: str) -> dict:
+    p = MODELS_DIR / f"{key}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def store(key: str, net, label: str, settings: dict, **extra) -> None:
+    """Write models/<key>.pt and models/<key>.json."""
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    net.save(MODELS_DIR / f"{key}.pt")
+    (MODELS_DIR / f"{key}.json").write_text(json.dumps(
+        {"id": key, "label": label, "settings": settings,
+         "trained_at": time.strftime("%Y-%m-%d %H:%M"), **extra}, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def publish(key: str, net, train: pd.DataFrame, models: dict) -> None:
+    """Right after a network is trained: its Training page and its Predict-tab file, so the
+    website (npm run dev reloads) shows it without waiting for the other networks."""
+    sys.modules.setdefault("train_neural", sys.modules[__name__])  # run as a script: share LABELS etc.
+    import export_predictor
+    export_training(train, net, "training" if key == "standard" else f"training_{key}",
+                    key, NETWORKS[key][0], extra={"fit_by_age": fit_by_age(net, train)})
+    export_predictor.export_network(key, net, train, models)
+    print(f"{LABELS[key]}: on the website now (Training and Predict tabs)")
+
+
+def changed(old: dict, new: dict) -> str:
+    keys = sorted(set(old) | set(new))
+    return ", ".join(f"{k}: {old.get(k)} -> {new.get(k)}" for k in keys if old.get(k) != new.get(k))
 
 
 def main() -> None:
@@ -190,10 +233,10 @@ def main() -> None:
                                 "male": int(e["sex"] == "Male"), "income_poverty_ratio": ipr}])
         entry = {"age": e["age"], "sex": e["sex"], "label": f"{e['sex']}, {e['age']}",
                  "born": CURRENT_YEAR - e["age"]}
-        for name in ("Neural network", "Cox"):
+        for name in (NETWORKS["standard"][0], "Cox"):
             S = model.survival_from_age(models[name].hazards(person), e["age"])
             q10, q50, q90 = model.age_at_death_quantiles(S, e["age"])[0]
-            key = "neural" if name == "Neural network" else "cox"
+            key = "neural" if name == NETWORKS["standard"][0] else "cox"
             entry[key] = {
                 "survival": [round(float(v), 4) for v in S[0]],
                 "median": None if np.isnan(q50) else round(float(q50), 1),
@@ -266,7 +309,7 @@ def export_pretraining(train: pd.DataFrame, net, key: str, life_table) -> None:
                            "data_years": list(DATA_YEARS)})
 
 
-def fit_by_age(net, train: pd.DataFrame) -> dict:
+def fit_by_age(net, train: pd.DataFrame, cells: pd.DataFrame | None = None) -> dict:
     """Fit to the data, per source and age: observed death rate (deaths / person-years) next to
     the rate the network predicts for the same people or cells (expected deaths / person-years).
     People: each person's person-years in every year of age, times their own predicted risk.
@@ -288,7 +331,7 @@ def fit_by_age(net, train: pd.DataFrame) -> dict:
         with np.errstate(invalid="ignore", divide="ignore"):
             out[name] = {"observed": clean(np.where(py > 0, deaths / py, np.nan)),
                          "predicted": clean(np.where(py > 0, (E * H).sum(0) / py, np.nan))}
-    cells = net.cells
+    cells = net.cells if cells is None else cells  # any model: give the cells (life table, Cox)
     if cells is not None:
         H = net.hazards(cells)
         c = cells.assign(h=H[np.arange(len(cells)), cells["age_idx"].to_numpy()])
@@ -306,7 +349,8 @@ def fit_by_age(net, train: pd.DataFrame) -> dict:
     with np.errstate(invalid="ignore", divide="ignore"):
         # All training data in one curve (true sizes), and the network's prediction for it
         pooled_fit = {"observed": clean(np.where(tot_e > 0, tot_d / tot_e, np.nan)),
-                      "predicted": clean(np.where(tot_e > 0, tot_p / tot_e, np.nan))}
+                      "predicted": clean(np.where(tot_e > 0, tot_p / tot_e, np.nan)),
+                      "deaths": clean(tot_d), "exposure": clean(tot_e)}
     # UN tables (US, the data's calendar years; not trained on), for comparison
     un = lifetables.cells(UN_COUNTRY, DATA_YEARS)
     agg = un.assign(d=un["qx"] * un["exposure"]).groupby("age_idx")[["d", "exposure"]].sum()
@@ -348,7 +392,7 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
     hist = _thin([{"epoch": e, "train": tr, "val": va} for e, (tr, va) in zip(epochs, nn_model.history)])
     n_in = len(nn_model.features)
     write_json(file, {
-        "model_id": key, "model": label, "maxent_T": nn_model.maxent_T, "start": nn_model.init_from,
+        "model_id": key, "model": label, "trained_at": read_info(key).get("trained_at"), "maxent_T": nn_model.maxent_T, "start": nn_model.init_from,
         "architecture": (f"{f'inputs {n_in} + ' if n_in else ''}age -> {nn_model.hidden} -> "
                          f"{nn_model.hidden} -> 1 (logit hazard; no built-in age curve)"),
         "features": list(nn_model.features),
@@ -359,6 +403,7 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
                      "validation_fraction": 0.15,
                      "min_pull": MIN_PULL if cells is not None and not EQUAL_PULL else None,
                      "equal_pull": bool(EQUAL_PULL and cells is not None),  # weighting applies with cells
+                     "population_weights": POPULATION_WEIGHTS,
                      "equal_sampling": EQUAL_SAMPLING,
                      "child_years": list(CHILD_YEARS) if WITH_CHILDREN else None,
                      "maxent_points": nn_model.maxent_points},
@@ -375,5 +420,19 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
     })
 
 
+def retrain_arg(parser: argparse.ArgumentParser) -> None:
+    """--retrain ids|all: (re)train these models and overwrite them in models/ (shared with build_all)."""
+    parser.add_argument("--retrain", default="", help="model ids to retrain, comma-separated, or 'all' "
+                                                     "(default: use the stored models in models/)")
+
+
+def apply_retrain(args) -> None:
+    if args.retrain:
+        os.environ["VITACAST_RETRAIN"] = args.retrain
+
+
 if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    retrain_arg(p)
+    apply_retrain(p.parse_args())
     main()

@@ -16,12 +16,13 @@ for (const ref of data.references) {
   const s = predictSurvival(data, person);
   const ms = performance.now() - t0;
   const maxDiff = Math.max(...s.map((v: number, i: number) => Math.abs(v - ref.survival[i])));
-  const median = ageAtDeath(s, ref.age, 0.5)!;
+  const median = ageAtDeath(s, ref.age, 0.5);  // null: over half still alive at the last age
   const exp = lifeExpectancy(s, ref.age);
-  const ok = maxDiff < 1e-4 && Math.abs(median - ref.median) < 0.01 && Math.abs(exp - ref.expectancy) < 0.01;
+  const sameMedian = median === null || ref.median === null ? median === ref.median : Math.abs(median - ref.median) < 0.01;
+  const ok = maxDiff < 1e-4 && sameMedian && Math.abs(exp - ref.expectancy) < 0.01;
   if (!ok) failed++;
   console.log(`${ok ? "OK  " : "FAIL"} age ${ref.age} sex ${ref.sex} income ${ref.income}: ` +
-    `median ${median.toFixed(3)} (python ${ref.median}), expectancy ${exp.toFixed(3)} ` +
+    `median ${median?.toFixed(3) ?? "beyond the last age"} (python ${ref.median}), expectancy ${exp.toFixed(3)} ` +
     `(python ${ref.expectancy}), max curve diff ${maxDiff.toExponential(1)}, ${ms.toFixed(0)} ms`);
 }
 for (const ref of data.trend_references) {

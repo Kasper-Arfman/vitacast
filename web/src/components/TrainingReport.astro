@@ -21,7 +21,7 @@
   training set is then split again: <b>training data</b> (85%) is what the network learns from,
   and the <b>held-out</b> part (15%) is set aside to watch for overfitting and decide when to
   stop. The network never learns from the held-out part, but it does choose the network:
-  training keeps the epoch with the best held-out loss. That is why the final scores are
+  the selected model is the network at the epoch with the lowest held-out loss. That is why the final scores are
   measured on the separate test set instead. The CDC counts of child deaths have no test part:
   15% of their cells are held out the same way, and their independent test is the UN data of
   the years not trained on.
@@ -35,10 +35,11 @@
   nothing, so each curve gets its own baseline. What counts is the shape: both should fall
   together. If the held-out curve flattens and rises while the training curve keeps falling, the
   network has started memorising. The same holds for the per-source charts below. The curves
-  are dominated by the source with most of the loss weight. For a maximum-entropy model
-  the training loss includes the entropy bonus (−T × entropy), so it can be lower than the
-  cross-entropy; the held-out loss is plain cross-entropy for every model, so
-  held-out values can be compared between models.
+  are dominated by the source with most of the loss weight. For a maximum-entropy model both
+  losses include the entropy bonus (−T × entropy; held out: at one fixed set of random points),
+  so the selected model is the one with the lowest loss, entropy counted as good. Held-out
+  values of models with different T are therefore not directly comparable; the test scores on
+  the Compare tab are.
 </p>
 
 <h4>Per source</h4>
@@ -47,8 +48,8 @@
   is not hidden behind a large one. NHANES: cross-entropy per person of their own follow-up.
   Cells: extra cross-entropy per person-year compared to reproducing every cell's death rate
   exactly (0 = perfect). Held-out cells are a random 15% of each source. <b>Last 10%</b>: the
-  share of the improvement (from the start of the chart to the best epoch) that came in the
-  last 10% of epochs before the best one. Near 0%: that source is done improving. If the
+  share of the improvement (from the start of the chart to the selected model) that came in the
+  last 10% of epochs before it. Near 0%: that source is done improving. If the
   held-out line rises while training falls, the network is memorising that source.
 </p>
 <div id="per-source"></div>

@@ -135,7 +135,7 @@ import p from "../data/predictor.json";
         const v = value(output, p);
         return log ? Math.max(Math.log10(v), -4) : output === "hazard" ? 100 * v : v;
       });
-      const label = split === "none" ? "Neural network"
+      const label = split === "none" ? "CrossEnt"
         : split === "income" ? (g === undefined ? "income unknown" : `income ${g}`)
         : split === "sex" ? String(g) : `${split} ${g}`;
       return { label, y, color: COLORS[i % COLORS.length] };

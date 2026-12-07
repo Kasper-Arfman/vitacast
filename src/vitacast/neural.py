@@ -213,10 +213,11 @@ class NeuralSurvival:
         # input and the starting age, so every region counts the same, including regions
         # without data. The prior is the uniform distribution: no reference curve of any
         # kind. Narrowing a prediction costs T per nat of entropy given up, so it only happens
-        # where the data pays for it. T = 0: plain cross-entropy. Early stopping uses the
-        # cross-entropy alone.
+        # where the data pays for it. T = 0: plain cross-entropy. Early stopping (the selected
+        # model) uses the same loss on the held-out part.
         self.maxent_T, self.maxent_points = maxent_T, maxent_points
-        # fidelity: training loss on the data (FIDELITY); early stopping always uses cross-entropy.
+        # fidelity: training loss on the data (FIDELITY); early stopping uses cross-entropy
+        # (minus T x entropy).
         # maxent_min_age: youngest starting age of the random maxent points.
         self.fidelity, self.maxent_min_age = fidelity, maxent_min_age
         self.init_from = None  # description of the starting point (set by fit)
@@ -247,7 +248,8 @@ class NeuralSurvival:
 
     def fit(self, train: pd.DataFrame, cells: pd.DataFrame | None = None, cells_weight: float = 1.0,
             val_frac: float = 0.15, min_pull: float = 0.0, init: "NeuralSurvival | None" = None,
-            init_label: str | None = None, equal_pull: bool = False):
+            init_label: str | None = None, equal_pull: bool = False,
+            person_weights: np.ndarray | None = None):
         """Train on people (`train`, optional column "source") and optionally on cells of counted
         deaths: columns features, age_idx, qx (deaths / exposure), exposure (person-years or
         births), source, and optionally cell_id. Rows with the same cell_id are one cell whose
@@ -262,11 +264,16 @@ class NeuralSurvival:
         held-out part of people and cells.
         init: a trained NeuralSurvival to start from (e.g. an age-only network, see _start_from);
         None = from scratch.
+        person_weights: one weight per row of `train` (e.g. pooled.population_weights: every
+        person stands for that many people of the population); replaces the source multipliers
+        (equal_pull, min_pull): with it, people weigh their own weight and cells their exposure.
         """
         torch.manual_seed(config.RANDOM_SEED)
         rng = np.random.default_rng(config.RANDOM_SEED)
         is_val = rng.random(len(train)) < val_frac  # held out from training, used for early stopping
         tr, va = train[~is_val], train[is_val]
+        pw = None if person_weights is None else {"tr": np.asarray(person_weights, float)[~is_val],
+                                                  "va": np.asarray(person_weights, float)[is_val]}
         both = tr[self.features] if cells is None else pd.concat([tr[self.features], cells[self.features]])
         self.mean = both.to_numpy(dtype=np.float32).mean(0)
         self.std = both.to_numpy(dtype=np.float32).std(0) + 1e-6
@@ -289,10 +296,12 @@ class NeuralSurvival:
                           for s, df in (("tr", tr), ("va", va))}
             people_py = {s: (df[EXIT] - df[ENTRY]).to_numpy(dtype=float) for s, df in (("tr", tr), ("va", va))}
             # Weight multiplier per source, from the training split (source_weights)
-            py = pd.Series(people_py["tr"]).groupby(people_src["tr"], sort=False).sum().to_dict()
+            base = people_py["tr"] if pw is None else pw["tr"] * people_py["tr"]  # (weighted) person-years
+            py = pd.Series(base).groupby(people_src["tr"], sort=False).sum().to_dict()
             for name, e in per_cell[~cell_val].groupby("source", sort=False)["exposure"]:
                 py[name] = cells_weight * float(e.sum())
-            self.source_multipliers = mult = source_weights(py, min_pull, equal=equal_pull)
+            self.source_multipliers = mult = (source_weights(py, min_pull, equal=equal_pull) if pw is None
+                                              else {k: 1.0 for k in py})
             total = sum(mult[k] * py[k] for k in py)
             self.source_shares = {k: float(mult[k] * py[k] / total) for k in py}  # share of the loss weight
             C, self.sources = {}, {}
@@ -302,6 +311,8 @@ class NeuralSurvival:
                 pc = per_cell.loc[ids]
                 exposure = cells_weight * pc["exposure"].to_numpy(dtype=float) * pc["source"].map(mult).to_numpy()
                 w = np.array([mult[s] for s in people_src[split]])  # weight of each person
+                if pw is not None:
+                    w = w * pw[split]
                 C[split] = {"x": self._x(rows), "idx": t(rows["age_idx"], torch.long),
                             "cell": t(codes, torch.long), "n": len(ids),
                             "count": t(np.bincount(codes, minlength=len(ids)), torch.float32),
@@ -379,6 +390,10 @@ class NeuralSurvival:
                                   config.RANDOM_SEED).sample(self.maxent_points)  # all ages, for comparison
         space = InputSpace(tr, self.features, self.mean, self.std, int(Btr[0].max()), config.RANDOM_SEED,
                            min_age_idx=self.maxent_min_age or 0)
+        # Held-out loss = the training loss on the held-out part: cross-entropy - T x entropy, the
+        # entropy at one fixed set of random points (the same every epoch, so it does not jitter)
+        val_points = InputSpace(tr, self.features, self.mean, self.std, int(Btr[0].max()), config.RANDOM_SEED + 1,
+                                min_age_idx=self.maxent_min_age or 0).sample(self.maxent_points)
         fit_loss = FIDELITY[self.fidelity or "cross_entropy"]
 
         best, best_state, wait, self.history = float("inf"), None, 0, []
@@ -411,7 +426,10 @@ class NeuralSurvival:
                 H_va = self.net(Xva)
                 nll_va = cross_entropy(H_va, *Bva, per_person=True)
                 nhanes_va = nll_va.mean()
-                val = total_loss("va", nll_va).item()
+                val = total_loss("va", nll_va)
+                if self.maxent_T > 0:  # the same loss as in training: entropy counts as good
+                    val = val - self.maxent_T * nhanes_scale * death_age_entropy(self.net(val_points[0]), val_points[1])
+                val = val.item()
                 if epoch % 10 == 0:
                     self.trace.append({"epoch": epoch, "nhanes_train": nhanes_tr.item(),
                                        "nhanes_val": nhanes_va.item(),

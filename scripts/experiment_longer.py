@@ -37,8 +37,8 @@ def test_scores(net, test):
 
 def main(minutes: float):
     train, test, cells = data()
-    pre = neural.NeuralSurvival.load(next(tn.NET_CACHE.glob("age_only_*.pt")))
-    cached = neural.NeuralSurvival.load(next(tn.NET_CACHE.glob("standard_*.pt")))
+    pre = neural.NeuralSurvival.load(tn.MODELS_DIR / "age_only.pt")
+    cached = neural.NeuralSurvival.load(tn.MODELS_DIR / "standard.pt")
     print(f"cached 1-min network, test: {test_scores(cached, test)}", flush=True)
 
     t0 = time.perf_counter()

@@ -53,7 +53,7 @@ def scores(name, mdl, train, test, pts, deciles, un19):
 def main(variant: str):
     X = pooled.equal_sample(tn.SOURCES)
     train, test = model.split(X)
-    pre = neural.NeuralSurvival.load(next(tn.NET_CACHE.glob("age_only_*.pt")))
+    pre = neural.NeuralSurvival.load(tn.MODELS_DIR / "age_only.pt")
     t0 = time.perf_counter()
     net = neural.NeuralSurvival(list(model.FEATURES), maxent_points=tn.MAXENT_POINTS, patience=tn.PATIENCE,
                                 max_minutes=tn.MAX_MINUTES, **VARIANTS[variant]).fit(
@@ -67,7 +67,7 @@ def main(variant: str):
     scores(variant, net, train, test, pts, deciles, un19)
     if variant == "ls_0.1":  # reference rows, once
         for key in ("standard", "maxent"):
-            scores(f"cached {key}", neural.NeuralSurvival.load(next(tn.NET_CACHE.glob(f"{key}_*.pt"))),
+            scores(f"cached {key}", neural.NeuralSurvival.load(tn.MODELS_DIR / f"{key}.pt"),
                    train, test, pts, deciles, un19)
 
 

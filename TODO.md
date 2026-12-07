@@ -39,8 +39,40 @@
  - Instead of calculating loss on average-age numbers, we should be fitting the chance of still being alive. That is the cumulalitve distribution and it generates the probability distribution. 
 
 
+
+The number of deaths this year is equal to
+  - the convolution of last year's demographic and their mortality rate.
+  - the convolution of two-years-ago's demographic and their mortality rates.
+  - etc.
+
+So if we simulate the population using known birth rates, we should get 
+
+
+So we can write a function: step_one_year, which inputs a demographic, birth numbers and mortality rates, and outputs a new demographic. We can then test if expected deaths match the real deaths.
+
+
+
+
+
+
+Forecasting:   if you are x years old on calendar year y, then your chance of dying is p
+
+
+Explaining historical data: ...
+
+
+
+
+
+
+
+
+
 == Training and pre-training
   - It should give a timestamp of the latest training session, for debugging.
+  - In fit fidelity, the model should consider all of the following.
+    - individular data. Individuals tracked over time, have a certain probability of death.
+    - the full survival curves. Average mortality rates
 
 == Validation
  - We want to have an entire page for evaluating the model performance. Sub-tabs for differrent metrics.
@@ -53,6 +85,8 @@
 
 
   - Self consistency: if i combine the known birth rates with the model's individual life expectancy predictions, i should end up at the known death rates.
+    - Birth rates
+    - Population growth
 
 
 == Visualization

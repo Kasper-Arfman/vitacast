@@ -10,6 +10,7 @@ export type Training = {
     equal_pull?: boolean; child_years?: [number, number] | null };
   source_units?: Record<string, "people" | "cells">;
   pooled?: boolean;  // nhanes_* trace keys hold all people of all sources
+  trained_at?: string;  // when the stored model (models/<id>.json) was trained
   outcome: { epochs: number; best_epoch: number; minutes: number; stop_reason: string; best_val: number };
   sources: { name: string; rows: number; unit: string; person_years: number; deaths: number; weight_share: number;
     multiplier?: number; pull?: number }[];
@@ -61,11 +62,11 @@ export function renderTraining(t: Training) {
   $("stats").innerHTML = [
     [t.outcome.epochs.toLocaleString("en"), "epochs"],
     [`${t.outcome.minutes.toFixed(1)} min`, `training time (${t.device})`],
-    [t.outcome.best_epoch.toLocaleString("en"), "best epoch (kept)"],
-    [sig(t.outcome.best_val), "best held-out loss"],
+    [t.outcome.best_epoch.toLocaleString("en"), "epoch of the selected model"],
+    [sig(t.outcome.best_val), "held-out loss of the selected model"],
     [t.parameters.toLocaleString("en"), "network parameters"],
   ].map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
-  $("stop").innerHTML = `<b>Started from:</b> ${t.start ?? "a Gompertz curve (older run)"}.
+  $("stop").innerHTML = `${t.trained_at ? `<b>Last updated:</b> ${t.trained_at} (when this network was trained). ` : ""}<b>Started from:</b> ${t.start ?? "a Gompertz curve (older run)"}.
     <b>Why it stopped:</b> ${t.outcome.stop_reason}.`;
 
   // Pull: share of multiplier x sqrt(person-years). A source off by its own noise level
@@ -99,7 +100,7 @@ export function renderTraining(t: Training) {
     <b>Loss weight</b>: each source's share of the weighted person-years in the loss.`
     : `<b>Loss weight</b>: share of the person-years.`}</p>`;
 
-  const best = [{ x: t.outcome.best_epoch, label: "best" }];
+  const best = [{ x: t.outcome.best_epoch, label: "selected model" }];
   const skip = (e: number) => e >= Math.min(50, t.outcome.epochs / 10);  // first epochs flatten the charts
 
   const hist = t.history.filter((r) => skip(r.epoch));
