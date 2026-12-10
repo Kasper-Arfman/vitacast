@@ -14,6 +14,7 @@ Loss = cross-entropy of what actually happened, per person, ONLY over the ages t
 Ages before the exam say nothing (we only know they got there alive), so they are not counted.
 """
 
+import copy
 import time
 
 import numpy as np
@@ -62,30 +63,35 @@ def source_weights(person_years: dict[str, float], min_pull: float, equal: bool 
     return {k: float(scale * m[k]) if k in m else 0.0 for k in person_years}
 
 
-def _masks(entry_idx, exit_idx, died, survived_last, n_bins: int):
+def _masks(entry_idx, exit_idx, died, first_w, last_w, n_bins: int):
+    """Per person and age bin: `alive`, the share of the year survived under observation (1 for
+    whole years, a fraction for the first year and for the last year of the living, see
+    model.to_bins), and `dead`, the year of death."""
     k = torch.arange(n_bins, device=entry_idx.device)[None, :]
     e, x = entry_idx[:, None], exit_idx[:, None]
     observed = k >= e
-    alive = observed & ((k < x) | ((k == x) & survived_last[:, None]))
+    alive = (observed & (k < x)) * torch.where(k == e, first_w[:, None], torch.ones_like(first_w)[:, None]) \
+        + (k == x) * last_w[:, None]
     dead = observed & (k == x) & died[:, None]
     return alive, dead
 
 
-def cross_entropy(hazard: torch.Tensor, entry_idx, exit_idx, died, survived_last,
+def cross_entropy(hazard: torch.Tensor, entry_idx, exit_idx, died, first_w, last_w,
                   per_person: bool = False) -> torch.Tensor:
     """Mean negative log-likelihood (= cross-entropy) of the observed outcomes, per person
-    (per_person=True: the value of every person)."""
+    (per_person=True: the value of every person). A partly followed year survived counts by its
+    share: (1 - h) ** share."""
     eps = 1e-7
-    alive, dead = _masks(entry_idx, exit_idx, died, survived_last, hazard.shape[1])
+    alive, dead = _masks(entry_idx, exit_idx, died, first_w, last_w, hazard.shape[1])
     nll = -(alive * torch.log(1 - hazard + eps) + dead * torch.log(hazard + eps)).sum(1)
     return nll if per_person else nll.mean()
 
 
-def least_squares(hazard: torch.Tensor, entry_idx, exit_idx, died, survived_last,
+def least_squares(hazard: torch.Tensor, entry_idx, exit_idx, died, first_w, last_w,
                   per_person: bool = False) -> torch.Tensor:
     """Alternative fidelity: squared error (outcome - h)^2 summed over the ages a person was
     observed (outcome 1 in the year of death, 0 in years survived); mean over people."""
-    alive, dead = _masks(entry_idx, exit_idx, died, survived_last, hazard.shape[1])
+    alive, dead = _masks(entry_idx, exit_idx, died, first_w, last_w, hazard.shape[1])
     se = (alive * hazard ** 2 + dead * (1 - hazard) ** 2).sum(1)
     return se if per_person else se.mean()
 
@@ -126,10 +132,32 @@ def population_kl(hazard: torch.Tensor, entry_idx) -> torch.Tensor:
     return (p * torch.where(p > 0, log_p - log_ref, torch.zeros_like(log_p))).sum(1).mean()
 
 
+def held_out(n_people: int, n_cells: int, val_frac: float = 0.15) -> tuple[np.ndarray, np.ndarray]:
+    """Which training people and which cells are held out (for early stopping), as booleans.
+    Reproducible (config.RANDOM_SEED): NeuralSurvival.fit and the training report both use it."""
+    rng = np.random.default_rng(config.RANDOM_SEED)
+    people = rng.random(n_people) < val_frac
+    cells = rng.random(n_cells) < val_frac
+    return people, cells
+
+
+def widened_range(raw: np.ndarray, features: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Per input: its (min, max) in the data, widened to config.RANDOM_POINT_RANGES."""
+    if not len(raw):
+        return np.zeros(0), np.zeros(0)
+    lo, hi = raw.min(0).astype(float), raw.max(0).astype(float)
+    for j, f in enumerate(features):
+        if f in config.RANDOM_POINT_RANGES:
+            a, b = config.RANDOM_POINT_RANGES[f]
+            lo[j], hi[j] = min(lo[j], a), max(hi[j], b)
+    return lo, hi
+
+
 class InputSpace:
     """Random points spread uniformly over the input space, for the maximum-entropy term.
 
-    Every input is drawn uniformly over its range in the training data (a 0/1 input: 0 or 1
+    Every input is drawn uniformly over its range in the training data, widened to
+    config.RANDOM_POINT_RANGES (the forecast region) (a 0/1 input: 0 or 1
     with equal chance), independently of the others, so also combinations nobody in the data
     has. The starting age (the age the predicted distribution is conditioned on, alive) is
     drawn uniformly from 0 to the oldest age at the exam in the data. Points have no outcome:
@@ -139,7 +167,8 @@ class InputSpace:
                  max_age_idx: int, seed: int, min_age_idx: int = 0):
         raw = df[features].to_numpy(dtype=np.float32)
         t = lambda a: torch.as_tensor(np.asarray(a, dtype=np.float32), device=DEVICE)
-        self.lo, self.hi = t(raw.min(0) if len(df) else []), t(raw.max(0) if len(df) else [])
+        lo, hi = widened_range(raw, features)
+        self.lo, self.hi = t(lo), t(hi)
         self.binary = torch.as_tensor([set(np.unique(c)) <= {0.0, 1.0} for c in raw.T], device=DEVICE,
                                       dtype=torch.bool)
         self.mean, self.std, self.max_age_idx, self.min_age_idx = t(mean), t(std), max_age_idx, min_age_idx
@@ -154,14 +183,68 @@ class InputSpace:
 
 
 def _bin_tensors(df: pd.DataFrame, device: str = DEVICE):
-    e, x, d, s = to_bins(df)
+    e, x, d, fw, lw = to_bins(df)
     t = lambda a, dt: torch.as_tensor(a, dtype=dt, device=device)
-    return t(e, torch.long), t(x, torch.long), t(d, torch.bool), t(s, torch.bool)
+    return t(e, torch.long), t(x, torch.long), t(d, torch.bool), t(fw, torch.float32), t(lw, torch.float32)
 
 
 def score_hazards(H: np.ndarray, df: pd.DataFrame) -> float:
     """Cross-entropy of any model's hazard matrix on df: lets us compare models fairly."""
     return cross_entropy(torch.as_tensor(H, dtype=torch.float32), *_bin_tensors(df, "cpu")).item()
+
+
+def input_influence(net: "HazardNet", x: torch.Tensor, binary: torch.Tensor, lo: torch.Tensor,
+                    hi: torch.Tensor, delta: float = 0.1, age: bool = False,
+                    curvature: bool = False) -> torch.Tensor:
+    """How strongly the inputs move the risk: the mean over points, ages and inputs of the squared
+    change of the log-odds of dying (logit h) per input. A continuous input: the slope per
+    standard deviation (central difference, +-delta SD). A 0/1 input: the change from 0 to 1
+    (lo, hi: its standardised values). age=False: the age curve is left free. age=True: age
+    counts as one more input, its slope per unit of the network's age input (20 years, about
+    one SD of age in the data), from neighbouring ages. x: standardised inputs (n, features)."""
+    if curvature:
+        return input_curvature(net, x, binary)
+    logit = lambda z: torch.logit(net(z), eps=1e-7)
+    parts = []
+    if age:
+        step = float(net.ages[1] - net.ages[0])  # one year on the age input
+        parts.append(((torch.diff(logit(x), dim=1) / step) ** 2).mean())
+    if x.shape[1] == 0 and not parts:  # no inputs (age only): nothing to pull
+        return torch.zeros((), device=x.device)
+    for j in range(x.shape[1]):
+        a, b = x.clone(), x.clone()
+        if binary[j]:
+            a[:, j], b[:, j] = lo[j], hi[j]
+            d = logit(b) - logit(a)
+        else:
+            a[:, j] -= delta
+            b[:, j] += delta
+            d = (logit(b) - logit(a)) / (2 * delta)
+        parts.append((d ** 2).mean())
+    return torch.stack(parts).mean()
+
+
+def input_curvature(net: "HazardNet", x: torch.Tensor, binary: torch.Tensor, delta: float = 0.5,
+                    age_step: int = 10) -> torch.Tensor:
+    """How strongly the risk bends: the mean over points, ages and inputs (age included) of the
+    squared second derivative of the log-odds of dying (logit h). A straight line in any input
+    (e.g. a Gompertz line in age) costs nothing; only bends do. A continuous input: second central
+    difference over +-delta SD, per SD^2. Age: over +-age_step years, per unit^2 of the network's
+    age input (20 years, about one SD of age). A 0/1 input has no curvature (two values): it is
+    left free. Wide steps, so the ReLU network's kinks are measured smoothed out."""
+    logit = lambda z: torch.logit(net(z), eps=1e-7)
+    L = logit(x)
+    k = age_step
+    step = float(net.ages[k] - net.ages[0])
+    parts = [(((L[:, 2 * k:] - 2 * L[:, k:-k] + L[:, :-2 * k]) / step ** 2) ** 2).mean()]
+    for j in range(x.shape[1]):
+        if binary[j]:
+            continue
+        a, b = x.clone(), x.clone()
+        a[:, j] -= delta
+        b[:, j] += delta
+        parts.append((((logit(b) - 2 * L + logit(a)) / delta ** 2) ** 2).mean())
+    return torch.stack(parts).mean()
 
 
 class HazardNet(nn.Module):
@@ -199,13 +282,24 @@ class HazardNet(nn.Module):
 
 
 class NeuralSurvival:
-    """Standardises inputs, trains a HazardNet with early stopping. .hazards(df) -> (n, N_BINS)."""
+    """Standardises inputs, trains a HazardNet until its training loss stops improving.
+    .hazards(df) -> (n, N_BINS)."""
+
+    # Dynamic learning rate: halved after LR_PATIENCE epochs without improvement of the training
+    # loss, never below LR_MIN_FACTOR x the starting rate. Training stops after `patience` epochs
+    # without improvement of the training loss (the held-out part decides nothing: it is only
+    # recorded, for the learning curves).
+    LR_PATIENCE, LR_FACTOR, LR_MIN_FACTOR = 20, 0.5, 1e-3
 
     def __init__(self, features: list[str], hidden: int = 32, lr: float = 3e-3,
                  max_epochs: int = 1_000_000, patience: int = 100, max_minutes: float = 30,
                  maxent_T: float = 0.0, maxent_points: int = 4096, fidelity: str = "cross_entropy",
-                 maxent_min_age: int = 0):
+                 maxent_min_age: int = 0, batch_size: int | None = None, regu_lambda: float = 0.0,
+                 regu_age: bool = False, regu_curvature: bool = False):
         self.features, self.hidden, self.lr = features, hidden, lr
+        # batch_size: people per optimiser step (minibatches; an epoch is one pass over all
+        # training people). None, or at least the number of people: full batch (one step per epoch).
+        self.batch_size = batch_size
         self.max_epochs, self.patience, self.max_minutes = max_epochs, patience, max_minutes
         # Maximum entropy: loss = cross-entropy - T x mean entropy of the predicted age-at-death
         # distribution over `maxent_points` random points of the input space (see
@@ -213,14 +307,31 @@ class NeuralSurvival:
         # input and the starting age, so every region counts the same, including regions
         # without data. The prior is the uniform distribution: no reference curve of any
         # kind. Narrowing a prediction costs T per nat of entropy given up, so it only happens
-        # where the data pays for it. T = 0: plain cross-entropy. Early stopping (the selected
-        # model) uses the same loss on the held-out part.
+        # where the data pays for it. T = 0: plain cross-entropy. Stopping and the selected
+        # model use the same loss on the training people.
         self.maxent_T, self.maxent_points = maxent_T, maxent_points
-        # fidelity: training loss on the data (FIDELITY); early stopping uses cross-entropy
-        # (minus T x entropy).
+        # Regularised fit (Regu): loss = cross-entropy + lambda x input influence (see
+        # input_influence) at the same random points: every input is pulled towards "no
+        # influence on the risk", the age curve is left to the data. lambda = 0: none.
+        self.regu_lambda = regu_lambda
+        # regu_age: age is pulled too (its slope), like the other inputs; False = age curve free
+        self.regu_age = regu_age
+        # regu_curvature: pull the bends instead of the slopes, of every input and age (input_curvature)
+        self.regu_curvature = regu_curvature
+        # fidelity: training loss on the data (FIDELITY); stopping uses cross-entropy
+        # (minus T x entropy) on the training people.
         # maxent_min_age: youngest starting age of the random maxent points.
         self.fidelity, self.maxent_min_age = fidelity, maxent_min_age
         self.init_from = None  # description of the starting point (set by fit)
+        self.opt_state = None  # the optimiser's state at the kept (best) epoch, to continue training
+
+    EVAL_CHUNK = 16384  # people per forward pass when only evaluating (GPU memory)
+
+    def _eval(self, X: torch.Tensor) -> torch.Tensor:
+        """Hazards (n, N_BINS) of many people, in chunks, without gradients."""
+        with torch.no_grad():
+            return torch.cat([self.net(X[i:i + self.EVAL_CHUNK]) for i in range(0, len(X), self.EVAL_CHUNK)]
+                             or [self.net(X)])
 
     def _x(self, df: pd.DataFrame) -> torch.Tensor:
         x = (df[self.features].to_numpy(dtype=np.float32) - self.mean) / self.std  # (n, 0) if age only
@@ -249,7 +360,8 @@ class NeuralSurvival:
     def fit(self, train: pd.DataFrame, cells: pd.DataFrame | None = None, cells_weight: float = 1.0,
             val_frac: float = 0.15, min_pull: float = 0.0, init: "NeuralSurvival | None" = None,
             init_label: str | None = None, equal_pull: bool = False,
-            person_weights: np.ndarray | None = None):
+            person_weights: np.ndarray | None = None, resume: "NeuralSurvival | None" = None,
+            monitor: pd.DataFrame | None = None, monitor_weights: np.ndarray | None = None):
         """Train on people (`train`, optional column "source") and optionally on cells of counted
         deaths: columns features, age_idx, qx (deaths / exposure), exposure (person-years or
         births), source, and optionally cell_id. Rows with the same cell_id are one cell whose
@@ -260,8 +372,10 @@ class NeuralSurvival:
         count). Every source (each value of train["source"], or NHANES, and each cell source)
         has its own weight multiplier: with equal_pull every source pulls equally, otherwise
         every source gets a pull of at least `min_pull` (source_weights). The loss is divided by
-        the weighted person-years (a per-person-year average). Early stopping watches the
-        held-out part of people and cells.
+        the weighted person-years (a per-person-year average). Stopping and the kept epoch use the
+        training loss. monitor: people only recorded every epoch for the learning curves (the test
+        set, with monitor_weights); then every training person is learned from. Without monitor,
+        a held-out part (val_frac) of the training people is recorded instead.
         init: a trained NeuralSurvival to start from (e.g. an age-only network, see _start_from);
         None = from scratch.
         person_weights: one weight per row of `train` (e.g. pooled.population_weights: every
@@ -269,11 +383,14 @@ class NeuralSurvival:
         (equal_pull, min_pull): with it, people weigh their own weight and cells their exposure.
         """
         torch.manual_seed(config.RANDOM_SEED)
-        rng = np.random.default_rng(config.RANDOM_SEED)
-        is_val = rng.random(len(train)) < val_frac  # held out from training, used for early stopping
-        tr, va = train[~is_val], train[is_val]
-        pw = None if person_weights is None else {"tr": np.asarray(person_weights, float)[~is_val],
-                                                  "va": np.asarray(person_weights, float)[is_val]}
+        n_cell_ids = 0 if cells is None else int(cells["cell_id"].nunique() if "cell_id" in cells else len(cells))
+        # The "va" people: only recorded (learning curves), never used for a decision
+        is_val, cell_is_val = held_out(len(train), n_cell_ids, 0.0 if monitor is not None else val_frac)
+        tr, va = train[~is_val], (train[is_val] if monitor is None else monitor)
+        pw = None if person_weights is None else {
+            "tr": np.asarray(person_weights, float)[~is_val],
+            "va": np.asarray(person_weights, float)[is_val] if monitor is None
+                  else np.asarray(monitor_weights if monitor_weights is not None else np.ones(len(monitor)), float)}
         both = tr[self.features] if cells is None else pd.concat([tr[self.features], cells[self.features]])
         self.mean = both.to_numpy(dtype=np.float32).mean(0)
         self.std = both.to_numpy(dtype=np.float32).std(0) + 1e-6
@@ -290,7 +407,7 @@ class NeuralSurvival:
             if "source" not in cells:
                 cells["source"] = "cells"
             per_cell = cells.groupby("cell_id", sort=False)[["qx", "exposure", "source"]].first()
-            cell_val = pd.Series(rng.random(len(per_cell)) < val_frac, index=per_cell.index)
+            cell_val = pd.Series(cell_is_val, index=per_cell.index)
             row_val = cell_val.reindex(cells["cell_id"]).to_numpy()
             people_src = {s: (df["source"].to_numpy() if "source" in df else np.full(len(df), NHANES))
                           for s, df in (("tr", tr), ("va", va))}
@@ -344,14 +461,16 @@ class NeuralSurvival:
                             out[f"{name}|{label}"] = float((e[m] * excess[m]).sum() / e[m].sum())
                 return out
 
-            def total_loss(split: str, per_person: torch.Tensor) -> torch.Tensor:
+            def total_loss(split: str, per_person: torch.Tensor, idx: torch.Tensor | None = None) -> torch.Tensor:
+                """idx: the people of a minibatch (their sum scaled up to all people)."""
                 c = C[split]
                 h = cell_risk(split)
                 bce = -(c["q"] * torch.log(h) + (1 - c["q"]) * torch.log(1 - h))
-                return ((c["w"] * per_person).sum() + (c["e"] * bce).sum()) / c["total_py"]
+                w = c["w"] if idx is None else c["w"][idx] * (len(c["w"]) / len(idx))
+                return ((w * per_person).sum() + (c["e"] * bce).sum()) / c["total_py"]
             nhanes_scale = float(C["tr"]["w"].sum()) / C["tr"]["total_py"]  # weight of one person-nat
         else:
-            total_loss = lambda split, per_person: per_person.mean()
+            total_loss = lambda split, per_person, idx=None: per_person.mean()
             source_fit = lambda: {}
             nhanes_scale = 1.0
             if "source" in train:  # people from several sources, one loss: every person weighs 1
@@ -369,21 +488,29 @@ class NeuralSurvival:
                 people_masks[split] = {s: torch.as_tensor((df["source"] == s).to_numpy(), device=DEVICE)
                                        for s in pd.unique(train["source"])}
 
-        def people_fit(H: dict) -> dict[str, float]:
+        def people_fit(H: dict, Bs: dict, masks: dict) -> dict[str, float]:
             out = {}
             for split, label in (("tr", "train"), ("va", "val")):
-                B = Btr if split == "tr" else Bva
-                for s, m in people_masks.get(split, {}).items():
+                B = Bs[split]
+                for s, m in masks.get(split, {}).items():
                     if m.any():
                         out[f"{s}|{label}"] = cross_entropy(H[split][m], *(b[m] for b in B)).item()
             return out
         # From scratch: random weights, output at the overall NHANES death rate per year of age
         rate = float(tr["died"].sum() / (tr[EXIT] - tr[ENTRY]).sum())
         self.net = HazardNet(len(self.features), self.hidden, float(np.log(rate / (1 - rate)))).to(DEVICE)
+        if resume is not None:  # continue training a stored network (same inputs and data)
+            init = resume
         if init is not None:
             self._start_from(init)
         self.init_from = init_label or ("pre-trained network" if init is not None else "from scratch")
         opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)
+        if resume is not None and getattr(resume, "opt_state", None):  # Adam's running averages too:
+            opt.load_state_dict(resume.opt_state)                    # no jump when training goes on
+        # (Adam's state carries the learning rate reached so far, so a continued run keeps it)
+        sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            opt, mode="min", factor=self.LR_FACTOR, patience=self.LR_PATIENCE, threshold=1e-6,
+            threshold_mode="rel", min_lr=self.lr * self.LR_MIN_FACTOR)
         # Maximum entropy: fresh random points every epoch (training), and one fixed set for the
         # trace, recorded for every network (also T = 0) so they can be compared.
         trace_points = InputSpace(tr, self.features, self.mean, self.std, int(Btr[0].max()),
@@ -395,69 +522,146 @@ class NeuralSurvival:
         val_points = InputSpace(tr, self.features, self.mean, self.std, int(Btr[0].max()), config.RANDOM_SEED + 1,
                                 min_age_idx=self.maxent_min_age or 0).sample(self.maxent_points)
         fit_loss = FIDELITY[self.fidelity or "cross_entropy"]
+        lam = self.regu_lambda or 0.0
+        # Input influence: which inputs are 0/1, and their standardised 0 and 1
+        binary = space.binary
+        lo_std, hi_std = (0 - space.mean) / space.std, (1 - space.mean) / space.std
+        influence = lambda xp: input_influence(self.net, xp, binary, lo_std, hi_std,
+                                               age=bool(getattr(self, "regu_age", False)),
+                                               curvature=bool(getattr(self, "regu_curvature", False)))
 
-        best, best_state, wait, self.history = float("inf"), None, 0, []
+        # Minibatches: shuffled every epoch. The trace (diagnostics) then uses a fixed sample of
+        # the training people instead of all of them.
+        n_tr = len(Xtr)
+        batch = self.batch_size if self.batch_size and self.batch_size < n_tr else None
+        gen = torch.Generator(device=DEVICE).manual_seed(config.RANDOM_SEED)
+        if batch:
+            sub = torch.randperm(n_tr, generator=gen, device=DEVICE)[:50_000].sort().values
+            Xs, Bs = Xtr[sub], tuple(b[sub] for b in Btr)
+            masks_s = {"tr": {s: m[sub] for s, m in people_masks["tr"].items()}} if people_masks else {}
+        else:
+            Xs, Bs, masks_s = Xtr, Btr, {"tr": people_masks["tr"]} if people_masks else {}
+        if people_masks:
+            masks_s["va"] = people_masks["va"]
+
+        def step(idx: torch.Tensor | None) -> tuple[float, torch.Tensor | None]:
+            """One optimiser step on these training people (None: all). Returns the loss and,
+            for a full batch, the hazards (reused by the trace)."""
+            opt.zero_grad()
+            H = self.net(Xtr if idx is None else Xtr[idx])
+            B = Btr if idx is None else tuple(b[idx] for b in Btr)
+            nll = cross_entropy(H, *B, per_person=True)
+            fit = nll if fit_loss is cross_entropy else fit_loss(H, *B, per_person=True)
+            loss = total_loss("tr", fit, idx)
+            if self.maxent_T > 0:
+                xp, ap = space.sample(self.maxent_points)
+                loss = loss - self.maxent_T * nhanes_scale * death_age_entropy(self.net(xp), ap)
+            if lam > 0:
+                xp, _ = space.sample(self.maxent_points)
+                loss = loss + lam * nhanes_scale * influence(xp)
+            loss.backward()
+            opt.step()
+            return loss.item(), (H.detach() if idx is None else None)
+
+        def epoch_loss(split: str, X: torch.Tensor, B: tuple) -> tuple[float, torch.Tensor]:
+            """The training objective on all people of a split, with the current network (in
+            chunks of people): cross-entropy (- T x entropy at the fixed random points). Returns
+            it and the cross-entropy per person."""
+            c = self.EVAL_CHUNK
+            nll = torch.cat([cross_entropy(self.net(X[i:i + c]), *(b[i:i + c] for b in B), per_person=True)
+                             for i in range(0, len(X), c)])
+            out = total_loss(split, nll)
+            if self.maxent_T > 0:  # entropy counts as good, as in training
+                out = out - self.maxent_T * nhanes_scale * death_age_entropy(self.net(val_points[0]), val_points[1])
+            if lam > 0:  # influence counts as bad, as in training
+                out = out + lam * nhanes_scale * influence(val_points[0])
+            return out.item(), nll
+
+        best, best_state, best_opt, wait, self.history = float("inf"), None, None, 0, []
+        self.best_heldout = float("nan")
         self.trace = []  # every few epochs: NHANES cross-entropy (train/val) and fit per cell source
         self.stop_reason, self.best_epoch = "maximum number of epochs", 0
+        first, seconds_before = 0, 0.0
+        if resume is not None:  # go on where `resume` stopped: its curves, epochs and best so far
+            first, seconds_before = resume.epochs_run, resume.seconds or 0.0
+            self.history, self.trace = list(resume.history), list(resume.trace)
+            # best training loss so far (older networks stopped on the held-out loss: start afresh)
+            best, self.best_epoch = getattr(resume, "best_train", None) or float("inf"), resume.best_epoch
+            self.best_heldout = resume.best_val
+            best_state = {k: v.clone() for k, v in self.net.state_dict().items()}
+            best_opt = copy.deepcopy(opt.state_dict())
+            self.init_from = resume.init_from
         t_start = time.perf_counter()
-        for epoch in range(self.max_epochs):
+        for epoch in range(first, first + self.max_epochs):
             if time.perf_counter() - t_start > 60 * self.max_minutes:  # time budget
                 print(f"[neural] time limit of {self.max_minutes:g} min reached at epoch {epoch}")
                 self.stop_reason = f"time limit ({self.max_minutes:g} min)"
                 break
-            if epoch % 2000 == 0 and self.history:
+            if self.history and (epoch % 2000 == 0 or (self.batch_size and epoch % 10 == 0)):
                 print(f"[neural] epoch {epoch}: train {self.history[-1][0]:.6f}  val {self.history[-1][1]:.6f}"
                       f"  ({(time.perf_counter() - t_start) / 60:.1f} min)", flush=True)
             self.net.train()
-            opt.zero_grad()
-            H_tr = self.net(Xtr)
-            nll_tr = cross_entropy(H_tr, *Btr, per_person=True)
-            nhanes_tr = nll_tr.mean()
-            fit_tr = nll_tr if fit_loss is cross_entropy else fit_loss(H_tr, *Btr, per_person=True)
-            loss = total_loss("tr", fit_tr)  # full batch: data is small
-            if self.maxent_T > 0:
-                xp, ap = space.sample(self.maxent_points)
-                loss = loss - self.maxent_T * nhanes_scale * death_age_entropy(self.net(xp), ap)
-            loss.backward()
-            opt.step()
+            if batch:  # one pass over all training people, in shuffled minibatches
+                order = torch.randperm(n_tr, generator=gen, device=DEVICE)
+                for i in range(0, n_tr, batch):
+                    step(order[i:i + batch])
+                H_tr = None
+            else:
+                _, H_tr = step(None)
 
             self.net.eval()
             with torch.no_grad():
-                H_va = self.net(Xva)
-                nll_va = cross_entropy(H_va, *Bva, per_person=True)
+                # Both losses the same way, after the epoch, on ALL people of their split: training
+                # (what it learns from) and held out (for early stopping). The losses of the steps
+                # during the epoch are not used: they come from part of the people (a minibatch)
+                # while the network is still changing, so they jump from epoch to epoch.
+                loss, _ = epoch_loss("tr", Xtr, Btr)
+                val, nll_va = epoch_loss("va", Xva, Bva)
+                H_va = self._eval(Xva)
                 nhanes_va = nll_va.mean()
-                val = total_loss("va", nll_va)
-                if self.maxent_T > 0:  # the same loss as in training: entropy counts as good
-                    val = val - self.maxent_T * nhanes_scale * death_age_entropy(self.net(val_points[0]), val_points[1])
-                val = val.item()
-                if epoch % 10 == 0:
-                    self.trace.append({"epoch": epoch, "nhanes_train": nhanes_tr.item(),
+                if epoch % (1 if batch else 10) == 0:  # minibatch epochs are long: every epoch
+                    H_s = H_tr if H_tr is not None else self._eval(Xs)
+                    self.trace.append({"epoch": epoch,
+                                       "nhanes_train": cross_entropy(H_s, *Bs).item(),
                                        "nhanes_val": nhanes_va.item(),
-                                       "nhanes_entropy": death_age_entropy(H_tr.detach(), Btr[0]).item(),
-                                       "nhanes_kl": population_kl(H_tr.detach(), Btr[0]).item(),
+                                       "nhanes_entropy": death_age_entropy(H_s, Bs[0]).item(),
+                                       "nhanes_kl": population_kl(H_s, Bs[0]).item(),
                                        "space_entropy": death_age_entropy(self.net(trace_points[0]),
                                                                           trace_points[1]).item(),
-                                       **source_fit(), **people_fit({"tr": H_tr.detach(), "va": H_va})})
-            self.history.append((loss.item(), val))
-            if val < best * (1 - 1e-6):  # relative: loss scale depends on the data mix
-                best, wait, self.best_epoch = val, 0, epoch
+                                       "input_influence": influence(trace_points[0]).item(),
+                                       **source_fit(), **people_fit({"tr": H_s, "va": H_va},
+                                                                    {"tr": Bs, "va": Bva}, masks_s)})
+            self.history.append((loss, val))
+            if self.trace and self.trace[-1]["epoch"] == epoch:
+                self.trace[-1]["lr"] = opt.param_groups[0]["lr"]
+            # Stopping and selection on the TRAINING loss (relative: its scale depends on the data mix)
+            if loss < best * (1 - 1e-6):
+                best, wait, self.best_epoch, self.best_heldout = loss, 0, epoch, val
                 best_state = {k: v.clone() for k, v in self.net.state_dict().items()}
+                best_opt = copy.deepcopy(opt.state_dict())  # stays with the weights it belongs to
             else:
                 wait += 1
                 if wait >= self.patience:
-                    self.stop_reason = f"no improvement for {self.patience} epochs (early stopping)"
+                    self.stop_reason = (f"training loss did not improve for {self.patience} epochs "
+                                        f"(learning rate down to {opt.param_groups[0]['lr']:.2g})")
                     break
+            sched.step(loss)
         self.net.load_state_dict(best_state)
-        self.epochs_run, self.best_val = epoch + 1, best
-        self.seconds = time.perf_counter() - t_start
+        to_cpu = lambda o: ({k: to_cpu(v) for k, v in o.items()} if isinstance(o, dict)
+                            else o.cpu() if torch.is_tensor(o) else o)
+        self.opt_state = to_cpu(best_opt)
+        # best_train: training loss of the kept network (what stopping uses); best_val: its held-out
+        # loss, for the report
+        self.epochs_run, self.best_train, self.best_val = epoch + 1, best, self.best_heldout
+        self.seconds = seconds_before + time.perf_counter() - t_start
         self.n_params = sum(p.numel() for p in self.net.parameters())
         return self
 
     # Everything a fitted model needs besides the network weights (training cells are not
     # stored: the caller sets .cells again, see scripts/train_neural.py)
-    _SAVED = ["features", "hidden", "lr", "max_epochs", "patience", "max_minutes", "maxent_T", "maxent_points", "fidelity", "maxent_min_age",
+    _SAVED = ["features", "hidden", "lr", "batch_size", "max_epochs", "patience", "max_minutes", "maxent_T", "maxent_points", "fidelity", "maxent_min_age", "regu_lambda", "regu_age", "regu_curvature",
               "init_from", "mean", "std", "n_cells", "source_shares", "source_multipliers", "source_units", "history", "trace",
-              "stop_reason", "best_epoch", "epochs_run", "best_val", "seconds", "n_params"]
+              "stop_reason", "best_epoch", "epochs_run", "best_val", "best_train", "seconds", "n_params", "opt_state"]
 
     def save(self, path) -> None:
         state = {k: getattr(self, k) for k in self._SAVED}
@@ -478,5 +682,4 @@ class NeuralSurvival:
 
     def hazards(self, df: pd.DataFrame) -> np.ndarray:
         self.net.eval()
-        with torch.no_grad():
-            return self.net(self._x(df)).cpu().numpy()
+        return self._eval(self._x(df)).cpu().numpy()

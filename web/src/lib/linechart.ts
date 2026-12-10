@@ -5,13 +5,24 @@ export interface Line {
   label: string;
   y: (number | null)[];  // null = no value (line breaks there)
   color: string;
-  // Site convention: data solid, model fits dashed, the UN tables (reference) dash-dot
+  // Site convention: data solid, model fits dashed, the UNWPP tables (reference) dash-dot
   dashed?: boolean;
   dashdot?: boolean;
   opacity?: number;  // e.g. 0.5 for data lines under a model line
   connect?: boolean; // draw straight across missing values instead of breaking the line
   legend?: boolean;  // false: drawn, but not listed in the legend
   right?: boolean;   // plotted against the second (right) y axis, see opts.y2
+  points?: boolean;  // data points: one dot per value instead of a line (connect is ignored)
+}
+
+// A shaded range between two curves, e.g. a model's 10-90% range (drawn under the lines)
+export interface Band {
+  label: string;
+  lo: (number | null)[];
+  hi: (number | null)[];
+  color: string;
+  opacity?: number;  // default 0.15
+  legend?: boolean;
 }
 
 export function lineChart(x: number[], lines: Line[], opts: {
@@ -19,8 +30,11 @@ export function lineChart(x: number[], lines: Line[], opts: {
   markers?: { x: number; label: string }[]; height?: number;
   shades?: { from: number; to: number; label: string }[]; // grey bands, e.g. extrapolated ranges
   logX?: boolean;  // logarithmic x axis (x <= 0 is left out), e.g. epochs
+  yTicks?: number[];  // gridlines at these y values (default: 5 evenly spaced)
+  xTicks?: number[];  // x labels at these values (default: chosen from the range)
   // Second y axis on the right, for lines with right: true (its own range, so only shapes compare)
   y2?: { min: number; max: number; label?: string; format?: (v: number) => string; color?: string };
+  bands?: Band[];
 } = {}): string {
   const { xLabel = "", yLabel = "", yMax = 1, yMin = 0, height = 320, markers = [], shades = [],
     yFormat = (v: number) => `${Math.round(v * 100)}%`, logX = false, y2 } = opts;
@@ -35,15 +49,15 @@ export function lineChart(x: number[], lines: Line[], opts: {
   const sy = (v: number) => ih - ((v - yMin) / (yMax - yMin)) * ih;
   const sy2 = (v: number) => (y2 ? ih - ((v - y2.min) / (y2.max - y2.min || 1)) * ih : sy(v));
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + f * (yMax - yMin));
+  const yTicks = opts.yTicks ?? [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + f * (yMax - yMin));
   // Ages and years: every 5 or 10. Larger ranges (e.g. epochs): a round step, ~10 ticks.
   // Log axis: 1, 2, 5 × every power of 10.
   const niceStep = (range: number) => {
     const raw = range / 10, mag = 10 ** Math.floor(Math.log10(raw));
     return [1, 2, 5, 10].map((f) => f * mag).find((s) => s >= raw)!;
   };
-  const xTicks: number[] = [];
-  if (logX) {
+  const xTicks: number[] = opts.xTicks ? [...opts.xTicks] : [];
+  if (opts.xTicks) { /* given */ } else if (logX) {
     for (let p = 10 ** Math.floor(Math.log10(x0)); p <= x1; p *= 10)
       for (const f of [1, 2, 5]) if (f * p >= x0 && f * p <= x1) xTicks.push(f * p);
   } else {
@@ -56,8 +70,8 @@ export function lineChart(x: number[], lines: Line[], opts: {
     `<text x="-8" y="${sy(t)}" class="tick" text-anchor="end" dominant-baseline="middle">${yFormat(t)}</text>`).join("") +
     xTicks.map((t) => `<text x="${sx(t)}" y="${ih + 18}" class="tick" text-anchor="middle">${t}</text>`).join("") +
     // Right axis: ticks at the same heights as the left grid, in its own units (and colour)
-    (y2 ? [0, 0.25, 0.5, 0.75, 1].map((f) => {
-      const v = y2.min + f * (y2.max - y2.min);
+    (y2 ? yTicks.map((t) => {
+      const v = y2.min + ((t - yMin) / (yMax - yMin)) * (y2.max - y2.min);
       return `<text x="${iw + 8}" y="${sy2(v)}" class="tick" text-anchor="start" dominant-baseline="middle"` +
         `${y2.color ? ` style="fill:${y2.color}"` : ""}>${(y2.format ?? yFormat)(v)}</text>`;
     }).join("") : "");
@@ -72,7 +86,27 @@ export function lineChart(x: number[], lines: Line[], opts: {
     `<line x1="${sx(mk.x)}" x2="${sx(mk.x)}" y1="0" y2="${ih}" stroke="#999" stroke-dasharray="3 3"/>` +
     `<text x="${sx(mk.x) + 4}" y="12" class="mark">${esc(mk.label)}</text>`).join("");
 
+  // Bands: one closed shape per unbroken stretch where both edges have a value
+  const bandSvg = (opts.bands ?? []).map((b) => {
+    const runs: number[][] = [];
+    let run: number[] = [];
+    x.forEach((xv, i) => {
+      if (b.lo[i] == null || b.hi[i] == null || (logX && xv <= 0)) { if (run.length) runs.push(run); run = []; }
+      else run.push(i);
+    });
+    if (run.length) runs.push(run);
+    return runs.map((r) => {
+      const top = r.map((i) => `${sx(x[i]).toFixed(1)},${sy(b.hi[i]!).toFixed(1)}`);
+      const bottom = r.slice().reverse().map((i) => `${sx(x[i]).toFixed(1)},${sy(b.lo[i]!).toFixed(1)}`);
+      return `<path d="M${[...top, ...bottom].join("L")}Z" fill="${b.color}" fill-opacity="${b.opacity ?? 0.15}" stroke="none">` +
+        `<title>${esc(b.label)}</title></path>`;
+    }).join("");
+  }).join("");
+
   const paths = lines.map((l) => {
+    if (l.points) return `<g fill="${l.color}"${l.opacity !== undefined ? ` fill-opacity="${l.opacity}"` : ""}>` +
+      `<title>${esc(l.label)}</title>` + l.y.map((v, i) => (v === null || (logX && x[i] <= 0) ? "" :
+        `<circle cx="${sx(x[i]).toFixed(1)}" cy="${(l.right ? sy2(v) : sy(v)).toFixed(1)}" r="2.6"/>`)).join("") + "</g>";
     let d = "", pen = false;
     l.y.forEach((v, i) => {
       if (logX && x[i] <= 0) { pen = false; return; }
@@ -91,9 +125,11 @@ export function lineChart(x: number[], lines: Line[], opts: {
     (y2?.label ? `<text transform="translate(${iw + 52},${ih / 2}) rotate(90)" class="axis" text-anchor="middle"` +
       `${y2.color ? ` style="fill:${y2.color}"` : ""}>${esc(y2.label)}</text>` : "");
 
-  const legend = `<div class="legend">${lines.filter((l) => l.legend !== false).map((l) =>
-    `<span><i style="background:${l.color};opacity:${l.opacity ?? 1}"></i>${esc(l.label)}${y2 ? (l.right ? " (right axis)" : " (left axis)") : ""}</span>`).join("")}</div>`;
+  const bandLegend = (opts.bands ?? []).filter((b) => b.legend !== false).map((b) =>
+    `<span><i style="background:${b.color};opacity:${Math.min(1, 2.5 * (b.opacity ?? 0.15))}"></i>${esc(b.label)}</span>`).join("");
+  const legend = `<div class="legend">${bandLegend}${lines.filter((l) => l.legend !== false).map((l) =>
+    `<span><i style="background:${l.color};opacity:${l.opacity ?? 1}${l.points ? ";border-radius:50%" : ""}"></i>${esc(l.label)}${y2 ? (l.right ? " (right axis)" : " (left axis)") : ""}</span>`).join("")}</div>`;
 
   return legend + `<svg viewBox="0 0 ${width} ${height}" role="img">` +
-    `<g transform="translate(${m.left},${m.top})">${shade}${grid}${marks}${paths}${axes}</g></svg>`;
+    `<g transform="translate(${m.left},${m.top})">${shade}${grid}${bandSvg}${marks}${paths}${axes}</g></svg>`;
 }

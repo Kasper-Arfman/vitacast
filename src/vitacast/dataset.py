@@ -22,7 +22,7 @@ EDUCATION = {  # DMDEDUC2, adults 20+
 # NHANES top-codes age: everyone at or above the cap is recorded AS the cap. Their true age
 # is unknown, so they are flagged (age_topcoded) and left out of survival modelling.
 AGE_TOPCODE = {c: 85 if int(c[:4]) < 2007 else 80 for c in nhanes.CYCLES}  # 85 until 2005-2006
-# Region of each source, spelled as in the UN WPP life tables so the sources can be matched.
+# Region of each source, spelled as in the UNWPP life tables so the sources can be matched.
 REGION_NHANES = "United States of America"
 AGE_BINS = [18, 30, 40, 50, 60, 70, 80, 200]
 AGE_LABELS = ["18-29", "30-39", "40-49", "50-59", "60-69", "70-79", "80+"]

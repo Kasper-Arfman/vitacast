@@ -17,7 +17,8 @@ export interface PredictorData {
 const SEXES = ["Female", "Male"] as const;
 
 export interface Person {
-  age: number;                // age today (whole years)
+  age: number;                // age in whole years, today or in `birthYear + age`
+  birthYear?: number;         // default: this year - age
   sex?: "Female" | "Male";    // undefined = not provided
   income?: number;            // income-to-poverty ratio; undefined = not provided
 }
@@ -53,7 +54,7 @@ function hazards(d: PredictorData, x: number[]): Float64Array {
  *  their numbers in the training data. Income not provided: average of the survival curves at
  *  the 10 income deciles of the training participants. */
 export function predictSurvival(d: PredictorData, p: Person): number[] {
-  const birthDecade = (d.current_year - p.age) / 10;
+  const birthDecade = (p.birthYear ?? d.current_year - p.age) / 10;
   const k0 = p.age - d.age_min;
   const n = d.age_max - p.age + 1;
   const total = new Float64Array(n);

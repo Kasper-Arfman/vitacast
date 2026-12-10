@@ -28,6 +28,8 @@
    - NHEFS
  - For testing, let's artificiall remove sampling bias by taking the same number of samples from every database, and trying to get the most even sampling of the explored parameter space as possible.
 
+== Data tab
+
 == Explore
 
 == Model
@@ -37,6 +39,15 @@
    - The loss is a weighted average of the two: L = H - TS. We will eventually find a good T empirically.
 
  - Instead of calculating loss on average-age numbers, we should be fitting the chance of still being alive. That is the cumulalitve distribution and it generates the probability distribution. 
+
+ - Many predictors: add a bunch of candidate inputs and measure which are strong and which are weak predictors (e.g. how much the test cross-entropy worsens without each one).
+
+ - Period effects: year-specific shocks that hit everyone at once (the bumps in UNWPP's US deaths that the model can't see now).
+   - Add calendar-year predictors, looked up by calendar year = birth year + age:
+     - Epidemics: flu-season severity (e.g. CDC flu burden estimates, excess deaths), COVID-19 (2020-2023), HIV (1990s), opioid deaths.
+     - Weather: heat waves and cold spells (e.g. NOAA temperature extremes per year, or per state if the surveys have location).
+   - Caveat: to forecast, these must be known for the future too. So: use them to explain the past, and for scenarios ("a bad flu year"), not as known future inputs.
+   - Uncertainty band for forecasts: measure how far UNWPP's yearly deaths scatter around a smooth trend (only our own data), and show that as the "typical good/bad year" range.
 
 
 

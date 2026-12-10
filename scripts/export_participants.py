@@ -1,4 +1,4 @@
-"""Publish the shared row-level participant table as Parquet for the website's Explore tab.
+"""Publish the row-level participant tables (NHANES, NHIS, NHEFS) as Parquet for the website's Data tab.
 
 Run:  .venv\\Scripts\\python scripts\\export_participants.py
 """
@@ -6,10 +6,11 @@ Run:  .venv\\Scripts\\python scripts\\export_participants.py
 import shutil
 
 from vitacast import config, dataset
-from vitacast.data import nhis
+from vitacast.data import nhefs, nhis
 
 OUT = config.WEB_DIR / "public" / "vitacast" / "files" / "participants.parquet"
 OUT_NHIS = config.WEB_DIR / "public" / "vitacast" / "files" / "nhis.parquet"
+OUT_NHEFS = config.WEB_DIR / "public" / "vitacast" / "files" / "nhefs.parquet"
 
 
 def main() -> None:
@@ -29,6 +30,10 @@ def main() -> None:
         nhis.build_cells()
     shutil.copyfile(nhis.PEOPLE_PATH, OUT_NHIS)
     print(f"[export] wrote {OUT_NHIS.relative_to(config.PROJECT_ROOT)} ({OUT_NHIS.stat().st_size / 1e6:.1f} MB)")
+
+    # NHEFS: one row per person (all of them; unknown income as NULL)
+    nhefs.people().to_parquet(OUT_NHEFS, index=False, compression="zstd")
+    print(f"[export] wrote {OUT_NHEFS.relative_to(config.PROJECT_ROOT)} ({OUT_NHEFS.stat().st_size / 1e3:.0f} kB)")
 
 
 if __name__ == "__main__":

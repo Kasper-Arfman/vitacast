@@ -1,593 +1,522 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
-import CalibrationPlot from "../../components/CalibrationPlot.astro";
-import LineChart from "../../components/LineChart.astro";
-import ModelExplorer from "../../components/ModelExplorer.astro";
-import v from "../../data/validation.json";
+import Md from "../../components/Md.astro";
 import ev from "../../data/evaluation.json";
-import ext from "../../data/external.json";
-import { lineChart } from "../../lib/linechart";
+// The earlier version (every model side by side, seven subtabs) is kept in web/archive/.
 
-const TABS = [
-  ["accuracy", "Accuracy"], ["calibration", "Calibration"], ["entropy", "Entropy"],
-  ["overfitting", "Overfitting"], ["un", "UN data"], ["consistency", "Self-consistency"], ["explore", "Explore the model"],
-];
-
-const COLORS: Record<string, string> = {
-  "Cox": "#e07a2e", "CrossEnt": "#13294d", "Life table (age only)": "#9a9a9a",
-};
-// Maximum-entropy networks: one green per T, darker for larger T
-const maxentTs = [...new Set(ev.models.map((m) => m.name.match(/T=([\d.e-]+)/)?.[1]).filter(Boolean))]
-  .map(Number).sort((a, b) => b - a);
-const GREENS = ["#1b5e3b", "#2f8f5b", "#5fb985", "#9fd8b4", "#c9ebd5"];
-const color = (name: string) => {
-  if (COLORS[name]) return COLORS[name];
-  const T = name.match(/T=([\d.e-]+)/)?.[1];
-  return T !== undefined ? GREENS[Math.min(maxentTs.indexOf(Number(T)), GREENS.length - 1)] : "#8e44ad";
-};
-const short = (name: string) => name;
-const brier = Object.fromEntries(v.models.map((m) => [m.name, m]));
-const models = ev.models;
-const sources = Object.keys(models[0].per_source.test);
-const best = (vals: number[], low = true) => (low ? Math.min : Math.max)(...vals);
-// Best value of a column, compared as displayed, so ties are all marked.
-// dir: "low" / "high" = lowest / highest is best; "zero" = closest to 0 is best.
-const isBest = (v: number | null | undefined, all: (number | null | undefined)[], dir: "low" | "high" | "zero",
-                show: (x: number) => string) => {
-  const key = (x: number) => (dir === "zero" ? Math.abs(x) : x);
-  const ok = all.filter((x): x is number => x != null && Number.isFinite(x)).map(key);
-  if (v == null || !Number.isFinite(v) || !ok.length) return false;
-  return show(key(v)) === show((dir === "high" ? Math.max : Math.min)(...ok));
-};
-const f3 = (x: number) => x.toFixed(3);
-const f4 = (x: number) => x.toFixed(4);
-const pp = (x: number) => `${(100 * x).toFixed(1)}%`;
-const lifeTable = models.find((m) => m.name.startsWith("Life table"))!;
-
-// --- Calibration charts
-const calSeries = (year: number) => v.models.map((mod) => ({
-  name: mod.name, color: color(mod.name),
-  points: mod.calibration[String(year) as keyof typeof mod.calibration],
-}));
-const grid = Array.from({ length: 99 }, (_, i) => i + 1);  // percent
-const dcalChart = lineChart(grid, [
-  { label: "perfect", y: grid.map((p) => p / 100), color: "#bbb", dashed: true },
-  ...models.map((m) => {
-    const d = m.calibration.distribution, at = new Map(d.p.map((p, i) => [Math.round(p * 100), d.observed[i]]));
-    return { label: short(m.name), y: grid.map((p) => at.get(p) ?? null), color: color(m.name) };
-  }),
-], { xLabel: "Predicted fraction dead, p (%)", yLabel: "Observed fraction dead", yMin: 0,
-  yMax: Math.max(...models.map((m) => Math.max(0.01, ...m.calibration.distribution.observed))) * 1.1,
-  yFormat: (x: number) => `${Math.round(100 * x)}%`, height: 300 });
-const lastP = Math.max(...models.map((m) => m.calibration.distribution.p.at(-1) ?? 0));
-// Stretch the x axis to where the data stops
-const dcalX = grid.filter((p) => p <= Math.ceil(lastP * 100) + 1);
-const dcalZoom = lineChart(dcalX, [
-  { label: "perfect", y: dcalX.map((p) => p / 100), color: "#bbb", dashed: true },
-  ...models.map((m) => {
-    const d = m.calibration.distribution, at = new Map(d.p.map((p, i) => [Math.round(p * 100), d.observed[i]]));
-    return { label: short(m.name), y: dcalX.map((p) => at.get(p) ?? null), color: color(m.name) };
-  }),
-], { xLabel: "Predicted fraction dead, p (%)", yLabel: "Observed fraction dead", yMin: 0,
-  yMax: (dcalX.at(-1)! / 100) * 1.15, yFormat: (x: number) => `${Math.round(100 * x)}%`, height: 300 });
-
-// --- Entropy by starting age (random points)
-const startAges = Object.keys(models[0].entropy.by_start_age).map(Number).sort((a, b) => a - b);
-const entVals = models.flatMap((m) => Object.values(m.entropy.by_start_age) as number[]);
-const entChart = lineChart(startAges, models.map((m) => ({
-  label: short(m.name), y: startAges.map((a) => (m.entropy.by_start_age as Record<string, number>)[String(a)]),
-  color: color(m.name),
-})), { xLabel: "Starting age (alive at)", yLabel: "Entropy of age at death (nats)", yMin: 0,
-  yMax: Math.ceil(Math.max(...entVals)), yFormat: (x: number) => x.toFixed(1), height: 280 });
-
-// --- Overfitting: training runs of the networks
-const runs = Object.values(import.meta.glob<any>("../../data/training*.json", { eager: true, import: "default" }));
-
-// --- Self-consistency
-const sc = ev.self_consistency;
-const mil = (x: number) => `${(x / 1e6).toFixed(x < 1e7 ? 1 : 0)} M`;
-const scChart = (key: "deaths" | "population", unKey: "un_deaths" | "un_population") => {
-  const all = [...sc[unKey], ...models.flatMap((m) => (sc.models as any)[m.name][key])];
-  return lineChart(sc.years, [
-    { label: "UN (official)", y: sc[unKey], color: "#e07a2e" },
-    ...models.map((m) => ({ label: short(m.name), y: (sc.models as any)[m.name][key], color: color(m.name),
-      dashed: true })),
-  ], { xLabel: "Calendar year", yLabel: key === "deaths" ? "Deaths per year" : "Population", yMin: 0,
-    yMax: Math.max(...all) * 1.08, yFormat: mil, height: 300 });
-};
-const profYear = String(sc.profile_years.at(-1));
-const profChart = (key: "deaths" | "population") => {
-  const un = (sc.un_profile as any)[profYear][key] as number[];
-  const lines = [{ label: "UN (official)", y: un, color: "#e07a2e" },
-    ...models.filter((m) => m.name.startsWith("Neural")).map((m) => ({ label: short(m.name),
-      y: (sc.models as any)[m.name].profile[profYear][key] as number[], color: color(m.name), dashed: true }))];
-  return lineChart(sc.profile_ages, lines, { xLabel: "Age", yLabel: key === "deaths" ? "Deaths" : "People",
-    yMin: 0, yMax: Math.max(...lines.flatMap((l) => l.y)) * 1.08,
-    yFormat: (x: number) => x >= 1e6 ? `${(x / 1e6).toFixed(1)} M` : `${Math.round(x / 1e3)} k`, height: 280 });
-};
-const i2019 = sc.years.indexOf(2019);
-
-// --- UN data (external check)
-const extAges = Array.from({ length: 101 }, (_, i) => i);
-const log10 = (q: number | null) => Math.log10(Math.max(q ?? 1e-4, 1e-4));
-const pctLog = (t: number) => { const p = 100 * 10 ** t; return `${p < 1 ? p.toFixed(p < 0.1 ? 2 : 1) : p.toFixed(0)}%`; };
-const extLast = ext.results.filter((r) => r.year === ext.years[ext.years.length - 1]);
-// Every trained network (older external.json: only the standard one)
-type NetResult = { qx: number[]; remaining_life_expectancy: Record<string, number>; usa_rank: number; closest: string[] };
-const netsOf = (r: (typeof ext.results)[number]): Record<string, NetResult> => (r as any).networks ?? {
-  "CrossEnt": { qx: r.qx_model, usa_rank: r.usa_rank, closest: r.closest.map((c) => c.location),
-    remaining_life_expectancy: Object.fromEntries(Object.entries(r.remaining_life_expectancy).map(([a, e]) => [a, e.model])) } };
-const netNames = Object.keys(netsOf(ext.results[0]));
-const extLines = (r: (typeof ext.results)[number]) => [
-  // Convention: data solid (pooled training data, UN), model fits dashed
-  // All training data of this sex pooled (surveys + CDC counts; older runs: the surveys' life table
-  // from the first survey age), drawn across ages without deaths
-  { label: "Pooled", color: "#9a9a9a", connect: true, y: extAges.map((a) => {
-    const q = (r as any).qx_pooled?.[a] as number | null | undefined;
-    if (q !== undefined) return q === null || q <= 0 ? null : log10(q);
-    return a < ext.data_age_min ? null : log10(r.qx_nhanes[a]);
-  }) },
-  { label: "UN life table", y: extAges.map((a) => log10(r.qx_un[a])), color: "#e07a2e" },
-  ...Object.entries(netsOf(r)).map(([name, n]) => ({ label: short(name), y: extAges.map((a) => log10(n.qx[a])), color: color(name), dashed: true })),
-];
-// Colours for every network (all evaluated models, and those in the UN check)
-const netColors = Object.fromEntries([...new Set([...ev.models.map((m) => m.name), ...netNames])].map((n) => [n, color(n)]));
+const TABS = [["fit", "Fit"], ["prediction", "Prediction"], ["assumption", "Assumption"]];
+const n = (x: number | undefined) => (x ?? 0).toLocaleString("en");
+const e = ev as any;
 ---
 
 <VitacastLayout title="Validation">
-  <h2>How good are the predictions?</h2>
-  <p>
-    All scores are on the <strong>test set</strong> unless noted: {ev.n_test.toLocaleString("en")}
-    people ({ev.deaths_test.toLocaleString("en")} deaths) that no model saw during training. The
-    life table knows only age and gives everyone of the same age the same curve: the reference
-    every model must beat.
-    {v.meta.test_mode && <span class="badge">test mode</span>}
-  </p>
+  <div class="card picker">
+    <label for="model">Model</label>
+    <select id="model"></select>
+  </div>
+
+  <!-- text: web/src/content/validation/*.md -->
+  <Md name="validation/intro" />
+  {e.meta?.test_mode && <span class="badge">test mode</span>}
 
   <nav class="subtabs">
     {TABS.map(([id, label]) => <button data-tab={id}>{label}</button>)}
   </nav>
 
-  <!-- ===================================================== Accuracy -->
-  <section data-panel="accuracy">
-    <h3>Accuracy: how good are the predictions on average?</h3>
-    <table class="summary">
-      <thead><tr><th>Model</th><th>Cross-entropy ↓</th><th>C-index ↑</th><th>Least squares, years 1–{v.brier_years.at(-1)} ↓</th>
-        {sources.map((s) => <th>Cross-entropy<br /><span class="sub">{s} only</span></th>)}</tr></thead>
-      <tbody>
-        {models.map((m) => (
-          <tr>
-            <td><i class="dot" style={`background:${color(m.name)}`}></i>{m.name}</td>
-            <td class:list={{ best: isBest(m.accuracy.cross_entropy_test, models.map((x) => x.accuracy.cross_entropy_test), "low", f4) }}>{f4(m.accuracy.cross_entropy_test)}</td>
-            <td class:list={{ best: isBest(m.accuracy.c_index_test, models.map((x) => x.accuracy.c_index_test), "high", f3) }}>{f3(m.accuracy.c_index_test)}</td>
-            <td class:list={{ best: isBest(brier[m.name]?.integrated_brier, models.map((x) => brier[x.name]?.integrated_brier), "low", f4) }}>{brier[m.name]?.integrated_brier?.toFixed(4) ?? "–"}</td>
-            {sources.map((s) => {
-              const val = (m.per_source.test as any)[s].cross_entropy;
-              return <td class:list={{ best: isBest(val, models.map((x) => (x.per_source.test as any)[s].cross_entropy), "low", f4) }}>{f4(val)}</td>;
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-    <p class="note">
-      <b>Cross-entropy</b> (nats per person): how much probability the model gave to what actually
-      happened in each person's follow-up: every year survived and, for those who died, the year
-      of death. Lower = better; it is what the networks are trained on. <b>C-index</b>: a ranking
-      test. Take every pair of test people where we know who died first (one died while the other
-      was still alive and followed). The pair counts as right if the model gave the one who died
-      first the higher risk of dying within 10 years. The C-index is the share of pairs it got
-      right: 0.5 = coin flip, 1 = always right. It only asks who is at higher risk, not how high
-      the risk is, so a model can rank well and still predict the wrong number of deaths. Most
-      pairs are easy because they differ in age (an 80-year-old usually dies before a
-      30-year-old), which is why even the age-only life table scores above 0.8; the differences
-      between models come from the harder pairs of people of similar age.
-      <b>Least squares</b> (also called the Brier score): squared error of the predicted chance to
-      be alive 1, 2, … 15 years after the exam (1 = alive, 0 = dead), corrected for follow-up that
-      ended early. Per source: the same cross-entropy for
-      the test people of one survey; sources differ in age and follow-up, so compare models
-      within a column, not sources with each other.
-    </p>
+  <!-- ===================================================== Fit -->
+  <section data-panel="fit">
+    <Md name="validation/fit" class="question" values={{ n_train: n(e.n_train),
+      deaths_train: e.deaths_train ? ` (${n(e.deaths_train)} deaths)` : "" }} />
     <div class="card">
-      <LineChart x={v.brier_years}
-        lines={v.models.map((mod) => ({ label: short(mod.name).split(" (")[0], y: mod.brier, color: color(mod.name) }))}
-        yMax={0.15} yFormat={(n: number) => n.toFixed(2)}
-        xLabel="Years after exam" yLabel="Squared error (lower = better)" title="Prediction error over time" />
-      <p class="note">Predicting 15 years ahead is harder than 1 year ahead. The gap to the grey
-        life-table line is what sex, income and birth year add on top of age.</p>
+      <h3 class="chart-title" id="fit-title"></h3>
+      <div class="pill" data-chart="fit" role="group" aria-label="Chart">
+        <button type="button" data-view="survival" aria-pressed="true">Survival</button>
+        <button type="button" data-view="risk" aria-pressed="false">Risk</button>
+        <button type="button" data-view="error" aria-pressed="false">Error over time</button>
+      </div>
+      <div id="fit-chart" class="chart"></div>
+      <p class="note" id="fit-note"></p>
+      <p class="stamp" id="fit-stamp"></p>
     </div>
+    <div class="metrics" id="fit-metrics"></div>
   </section>
 
-  <!-- ===================================================== Calibration -->
-  <section data-panel="calibration">
-    <h3>Confidence calibration: is the model confident when it is right, and unsure when it is wrong?</h3>
-
-    <h4>1. The whole predicted age-at-death distribution</h4>
-    <p>
-      Every prediction is a distribution of the age at death. If it is calibrated, 10% of people
-      die before their own predicted 10% point, 50% before their own median, and so on, for every
-      fraction p. On the chart: observed fraction dead against p (Kaplan–Meier on each person's
-      predicted fraction, so follow-up that ended early is used for as long as it lasted). On the
-      diagonal = calibrated; below = the model expects deaths too early (too pessimistic or too
-      sure); above = deaths come sooner than predicted.
-    </p>
-    <div class="card"><b>Observed vs predicted fraction dead (zoomed to the observed range)</b><Fragment set:html={dcalZoom} /></div>
-    <table class="summary">
-      <thead><tr><th>Model</th><th>Mean gap ↓</th><th>Observed up to p =</th></tr></thead>
-      <tbody>{models.map((m) => (
-        <tr><td><i class="dot" style={`background:${color(m.name)}`}></i>{m.name}</td>
-          <td class:list={{ best: isBest(m.calibration.distribution.error, models.map((x) => x.calibration.distribution.error), "low", pp) }}>{pp(m.calibration.distribution.error ?? 0)}</td>
-          <td>{pp(m.calibration.distribution.p.at(-1) ?? 0)}</td></tr>
-      ))}</tbody>
-    </table>
-    <p class="note">
-      Follow-up lasts years, not lifetimes: most people are still alive at its end, so only the
-      first part of each distribution can be checked (up to the p where at least 50 people remain
-      under observation). The full range is below.
-    </p>
-    <details class="note"><summary>Full range 0–100%</summary><div class="card"><Fragment set:html={dcalChart} /></div></details>
-
-    <h4>2. Confidence vs accuracy</h4>
-    <p>
-      For a fixed horizon, each prediction says "dies within it" (risk above 50%) or "lives", with
-      a confidence (e.g. 95% sure). Grouped by confidence: does a model that says "95% sure" get
-      it right 95% of the time? Accuracy is estimated with Kaplan–Meier, so people whose
-      follow-up ended early count for as long as they were seen.
-    </p>
-    <div class="grid2">
-      {ev.reliability_years.map((y) => (
-        <div class="card">
-          <b>Within {y} years</b>
-          <table class="summary small">
-            <thead><tr><th>Confidence</th>{models.map((m) => <th><i class="dot" style={`background:${color(m.name)}`}></i>{short(m.name).split(" (")[0]}{m.name.includes("entropy") ? " (maxent)" : ""}</th>)}</tr></thead>
-            <tbody>
-              {[...new Set(models.flatMap((m) => (m.calibration.reliability as any)[String(y)].map((r: any) => r.bin.join("–"))))].map((bin) => (
-                <tr><td>{bin.split("–").map((x) => pp(Number(x)).replace(".0", "")).join("–")}</td>
-                  {models.map((m) => {
-                    const row = (mm: typeof m) => (mm.calibration.reliability as any)[String(y)].find((r: any) => r.bin.join("–") === bin);
-                    const r = row(m);
-                    if (!r) return <td class="sub">–</td>;
-                    const gap = r.accuracy - r.confidence;
-                    const gaps = models.map((mm) => { const x = row(mm); return x ? x.accuracy - x.confidence : null; });
-                    return <td class:list={{ best: isBest(gap, gaps, "zero", (x) => (100 * x).toFixed(1)) }}>{pp(r.confidence)} → <b>{pp(r.accuracy)}</b>
-                      <span class:list={["diff", Math.abs(gap) < 0.03 ? "good" : "off"]}>{gap > 0 ? "+" : ""}{(100 * gap).toFixed(1)}</span>
-                      <br /><span class="sub">{r.n.toLocaleString("en")} people</span></td>;
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+  <!-- ===================================================== Prediction -->
+  <section data-panel="prediction">
+    <Md name="validation/prediction" class="question" values={{ n_test: n(e.n_test), deaths_test: n(e.deaths_test) }} />
+    <div class="card">
+      <h3 class="chart-title" id="prediction-title"></h3>
+      <div class="pill" data-chart="prediction" role="group" aria-label="Chart">
+        <button type="button" data-view="survival" aria-pressed="true">Survival</button>
+        <button type="button" data-view="risk" aria-pressed="false">Risk</button>
+        <button type="button" data-view="error" aria-pressed="false">Error over time</button>
+        <button type="button" data-view="lifeExpectancy" aria-pressed="false">US life expectancy</button>
+        <button type="button" data-view="deaths" aria-pressed="false">US deaths</button>
+      </div>
+      <div id="prediction-chart" class="chart"></div>
+      <p class="note" id="prediction-note"></p>
+      <p class="stamp" id="prediction-stamp"></p>
     </div>
-    <p class="note">
-      Each cell: mean confidence → share correct (difference in percentage points; green within 3).
-      A negative difference = over-confident (says 95% sure, right less often). Most people are
-      far from a 50/50 risk, so most predictions fall in the most confident groups.
-    </p>
+    <div class="metrics" id="prediction-metrics"></div>
+  </section>
 
-    <h4>3. Predicted vs observed risk</h4>
-    <p>
-      Test people sorted into 10 equal groups by predicted risk of death within 5 or 10 years;
-      each dot compares a group's average predicted risk with the share that died.
-    </p>
-    <div class="grid2">
-      {v.calibration_years.map((y) => (
-        <div class="card"><CalibrationPlot series={calSeries(y)} title={`Death within ${y} years`} /></div>
-      ))}
+  <!-- ===================================================== Assumption -->
+  <section data-panel="assumption">
+    <Md name="validation/assumption" class="question" />
+    <div class="card">
+      <h3 class="chart-title" id="assumption-title"></h3>
+      <div class="pill" data-chart="assumption" role="group" aria-label="Chart">
+        <button type="button" data-view="places" aria-pressed="true">Training, test, everywhere</button>
+        <button type="button" data-view="outside" aria-pressed="false">By birth year</button>
+      </div>
+      <div id="assumption-chart" class="chart"></div>
+      <p class="note" id="assumption-note"></p>
+      <p class="stamp" id="assumption-stamp"></p>
     </div>
-    <p class="note">Each group has about {Math.round(v.n_test / 10)} people: differences of a few
-      percentage points are within noise.</p>
+    <div class="metrics" id="assumption-metrics"></div>
   </section>
 
-  <!-- ===================================================== Entropy -->
-  <section data-panel="entropy">
-    <h3>Entropy: does the model only claim what the data supports?</h3>
-    <p>
-      The <b>entropy</b> S of a predicted age-at-death distribution measures how spread out it is
-      (in nats; higher = less sure). A model that sticks to the maximum-entropy principle only
-      gives up entropy (becomes more confident) where it gains accuracy (lower cross-entropy H)
-      on data it has not seen. The maximum-entropy network is trained on L = H − T·S.
-    </p>
-    <table class="summary">
-      <thead><tr><th>Model</th><th>Cross-entropy H (test) ↓</th><th>Entropy S, test people ↑</th>
-        <th>Entropy S, random points ↑</th><th>vs life table:<br /><span class="sub">accuracy gained / entropy given up</span></th></tr></thead>
-      <tbody>{models.map((m) => {
-        const gain = lifeTable.accuracy.cross_entropy_test - m.accuracy.cross_entropy_test;
-        const spent = lifeTable.entropy.test_people - m.entropy.test_people;
-        return <tr><td><i class="dot" style={`background:${color(m.name)}`}></i>{m.name}</td>
-          <td class:list={{ best: isBest(m.accuracy.cross_entropy_test, models.map((x) => x.accuracy.cross_entropy_test), "low", f4) }}>{f4(m.accuracy.cross_entropy_test)}</td>
-          <td class:list={{ best: isBest(m.entropy.test_people, models.map((x) => x.entropy.test_people), "high", f3) }}>{f3(m.entropy.test_people)}</td>
-          <td class:list={{ best: isBest(m.entropy.random_points, models.map((x) => x.entropy.random_points), "high", f3) }}>{f3(m.entropy.random_points)}</td>
-          <td>{m === lifeTable ? "reference" : <>{gain >= 0 ? "+" : ""}{gain.toFixed(4)} / {spent >= 0 ? "" : "−"}{Math.abs(spent).toFixed(3)} nats</>}</td></tr>;
-      })}</tbody>
-    </table>
-    <p class="note">
-      <b>Test people</b>: entropy of each test person's predicted distribution from their age at the
-      exam, mean over people. <b>Random points</b>: the same at {ev.n_points.toLocaleString("en")}
-      random input combinations spread uniformly over birth year, sex, income and starting age,
-      including combinations nobody in the data has: where the data says nothing, a
-      maximum-entropy model should stay unsure. <b>Accuracy gained / entropy given up</b>: compared
-      to the life table (age only), how many nats of cross-entropy the model gains on the test set,
-      and how many nats of entropy it gives up for that. Given up much entropy for little accuracy =
-      over-confident; a negative entropy given up = the model is less sure than the life table.
-    </p>
-    <div class="card"><b>Entropy at the random points, by starting age</b><Fragment set:html={entChart} /></div>
-    <p class="note">From an older starting age less of life remains, so the distribution is narrower
-      for every model: compare models at the same age.</p>
-  </section>
-
-  <!-- ===================================================== Overfitting -->
-  <section data-panel="overfitting">
-    <h3>Overfitting: does the model memorise its training data?</h3>
-    <p>
-      A model that memorises fits its training people much better than new people. The gap between
-      cross-entropy on the test set and on the training set shows it: about 0 = no overfitting.
-    </p>
-    <table class="summary">
-      <thead><tr><th>Model</th><th>Train</th><th>Test ↓</th><th>Gap (closest to 0)</th>
-        {sources.map((s) => <th>Gap<br /><span class="sub">{s}</span></th>)}</tr></thead>
-      <tbody>{models.map((m) => (
-        <tr><td><i class="dot" style={`background:${color(m.name)}`}></i>{m.name}</td>
-          <td>{f4(m.accuracy.cross_entropy_train)}</td>
-          <td class:list={{ best: isBest(m.accuracy.cross_entropy_test, models.map((x) => x.accuracy.cross_entropy_test), "low", f4) }}>{f4(m.accuracy.cross_entropy_test)}</td>
-          <td class:list={{ best: isBest(m.overfitting.gap, models.map((x) => x.overfitting.gap), "zero", f4) }}>{m.overfitting.gap >= 0 ? "+" : ""}{f4(m.overfitting.gap)}</td>
-          {sources.map((s) => {
-            const gapOf = (x: typeof m) => (x.per_source.test as any)[s].cross_entropy - (x.per_source.train as any)[s].cross_entropy;
-            const g = gapOf(m);
-            return <td class:list={{ best: isBest(g, models.map(gapOf), "zero", f4) }}>{g >= 0 ? "+" : ""}{f4(g)}</td>;
-          })}
-        </tr>
-      ))}</tbody>
-    </table>
-    <p class="note">
-      Train and test are random halves of the same people, so a small gap either way is noise (the
-      life table, with almost nothing to memorise, shows the noise level). A network gap well
-      above the life table's means memorising.
-    </p>
-    <h4>Early stopping</h4>
-    <table class="summary">
-      <thead><tr><th>Network</th><th>Epochs run</th><th>Best epoch (kept)</th><th>Best held-out loss ↓</th><th>Why it stopped</th></tr></thead>
-      <tbody>{runs.map((t) => (
-        <tr><td>{t.model}</td><td>{t.outcome.epochs.toLocaleString("en")}</td><td>{t.outcome.best_epoch.toLocaleString("en")}</td>
-          <td class:list={{ best: isBest(t.outcome.best_val, runs.map((r) => r.outcome.best_val), "low", f4) }}>{t.outcome.best_val.toFixed(4)}</td><td>{t.outcome.stop_reason}</td></tr>
-      ))}</tbody>
-    </table>
-    <p class="note">
-      Training keeps the network from the epoch with the best loss on 15% of the training people held
-      out, and stops when it no longer improves: the network is never trained past the point where
-      it starts memorising. The learning curves per source are on the
-      <a href="/vitacast/training/">Training</a> tab.
-    </p>
-  </section>
-
-  <!-- ===================================================== UN data -->
-  <section data-panel="un">
-    <h3>Resemblance to UN data: does it reproduce official US death rates?</h3>
-    <p>
-      The UN's official US life tables are never trained on: every year here is an
-      <b>out-of-sample test</b> of whether the survey data can reproduce the official US averages.
-      The surveys cover calendar years {ext.data_years[0]}–{ext.data_years[1]}; earlier years are a
-      <b>back-cast</b> and later ones a <b>forecast</b>, both from the trend the network learned.
-      Official tables are <em>period</em> tables (all ages in one calendar year), so we ask the
-      network the same: for year Y, the risk at age a for someone born in Y − a, averaged over the
-      training participants of that sex.
-    </p>
-    <div class="card"><div id="un-trend" class="chart" data-colors={JSON.stringify(netColors)}></div></div>
-    <p class="note">
-      Life expectancy of the whole population (all ages, both sexes, weighted by the UN's population
-      counts) by calendar year, for every network. Every line uses the <b>official (period)
-      method</b>, the way the UN computes its figure: the death rates of one calendar year are
-      applied to every age for the rest of life, so improvements in later years are not counted.
-      That makes the networks directly comparable with the UN line. The same chart, with a choice
-      of age, sex and income, is on <a href="/vitacast/trends/">Predict › Population age</a>.
-      Between the markers: the survey years.
-    </p>
-    <div class="grid2">
-      {extLast.map((r) => (
-        <div class="card">
-          <LineChart x={extAges} lines={extLines(r)} yMin={-4} yMax={0} yFormat={pctLog}
-            xLabel="Age" yLabel="Risk of dying within the year (log)"
-            title={`${r.sex === "Female" ? "Women" : "Men"}, ${r.year}`} height={300} />
-        </div>
-      ))}
-    </div>
-    <p class="note">
-      Log scale: each step up is 10× the risk. The surveys cover adults (ages
-      {ext.data_age_min}–{ext.data_age_max}); children's risks are trained on counted US deaths
-      (CDC{(ext as any).child_years ? `, ${(ext as any).child_years[0]}–${(ext as any).child_years[1]}` : ""}),
-      which come from the same death registrations as the UN's US tables. So for children only the
-      years outside that range are an independent test (the chart's {ext.years.at(-1)} is one), and
-      the table compares remaining life expectancy from age {ext.ex_ages[0]} on, which no child
-      data touches.
-    </p>
-    <div class="netpick">Network:
-      {netNames.map((n, i) => <button data-net={i} class:list={{ active: i === 0 }}><i class="dot" style={`background:${color(n)}`}></i>{short(n)}</button>)}
-    </div>
-    <table class="summary" id="un-table">
-      <thead>
-        <tr><th>Year</th><th>Sex</th><th>Test</th>
-          {ext.ex_ages.map((a) => <th>Remaining years at {a}<br /><span class="sub">model / UN</span></th>)}
-          <th>US rank among {ext.n_countries} countries</th></tr>
-      </thead>
-      <tbody>
-        {netNames.map((name, ni) => ext.results.map((r) => {
-          const n = netsOf(r)[name];
-          return (
-            <tr data-net={ni} hidden={ni !== 0}>
-              <td>{r.year}</td><td>{r.sex}</td>
-              <td>{r.period === "within data years" ? r.period : <b>{r.period}</b>}</td>
-              {ext.ex_ages.map((a) => {
-                const un = r.remaining_life_expectancy[String(a) as keyof typeof r.remaining_life_expectancy].un;
-                const mod = n.remaining_life_expectancy[String(a)];
-                const diff = mod - un;
-                return <td>{mod.toFixed(1)} / {un.toFixed(1)}
-                  <span class:list={["diff", Math.abs(diff) < 0.5 ? "good" : "off"]}>{diff > 0 ? "+" : ""}{diff.toFixed(1)}</span></td>;
-              })}
-              <td>{n.usa_rank}</td>
-            </tr>
-          );
-        }))}
-      </tbody>
-    </table>
-    <p class="note">
-      Remaining life expectancy from each year's death rates (model vs UN); green: within half a year.
-      <b>US rank</b>: all {ext.n_countries} countries ranked by how close their death rates (ages
-      {ext.compare_ages[0]}–{ext.compare_ages[1]}) are to the model's; 1 = the US is the closest match.
-      Expect some gap from <em>who</em> the surveys describe: only people living at home (no nursing
-      homes or hospitals).
-    </p>
-    <details class="note">
-      <summary>Closest countries per year and sex</summary>
-      {netNames.map((name) => (
-        <div><b>{name}</b>
-          <ul>{ext.results.map((r) => <li>{r.year} {r.sex}: {netsOf(r)[name].closest.slice(0, 6).join(", ")}</li>)}</ul>
-        </div>
-      ))}
-    </details>
-  </section>
-
-  <!-- ===================================================== Self-consistency -->
-  <section data-panel="consistency">
-    <h3>Self-consistency: births × predicted survival = deaths?</h3>
-    <p>
-      If the model's survival curves are right, the number of people born each year (CDC and UN
-      birth counts) times each cohort's predicted chance of dying at every age must add up to the
-      deaths actually counted each year, and the survivors to the population. For every birth year
-      from {sc.first_born} on, the model predicts the cohort's curve from birth (mix of both sexes
-      and the income deciles); the UN numbers are restricted to the same people (born {sc.first_born}
-      or later).
-    </p>
-    <div class="card"><b>Deaths per calendar year</b><Fragment set:html={scChart("deaths", "un_deaths")} /></div>
-    <div class="card"><b>Population per calendar year</b><Fragment set:html={scChart("population", "un_population")} /></div>
-    <table class="summary">
-      <thead><tr><th>2019</th><th>Deaths (closest to UN)</th><th>Population (closest to UN)</th></tr></thead>
-      <tbody>
-        <tr><td>UN (official)</td><td>{mil(sc.un_deaths[i2019])}</td><td>{mil(sc.un_population[i2019])}</td></tr>
-        {models.map((m) => {
-          const off = (x: typeof m, key: "deaths" | "population", un: number[]) => (sc.models as any)[x.name][key][i2019] / un[i2019] - 1;
-          const r = (sc.models as any)[m.name];
-          const d = off(m, "deaths", sc.un_deaths), p = off(m, "population", sc.un_population);
-          const pct0 = (x: number) => (100 * x).toFixed(0);
-          return <tr><td><i class="dot" style={`background:${color(m.name)}`}></i>{m.name}</td>
-            <td class:list={{ best: isBest(d, models.map((x) => off(x, "deaths", sc.un_deaths)), "zero", pct0) }}>{mil(r.deaths[i2019])} <span class="sub">({d > 0 ? "+" : ""}{pct0(d)}%)</span></td>
-            <td class:list={{ best: isBest(p, models.map((x) => off(x, "population", sc.un_population)), "zero", pct0) }}>{mil(r.population[i2019])} <span class="sub">({p > 0 ? "+" : ""}{pct0(p)}%)</span></td></tr>;
-        })}
-      </tbody>
-    </table>
-    <div class="grid2">
-      <div class="card"><b>Deaths by age, {profYear}</b><Fragment set:html={profChart("deaths")} /></div>
-      <div class="card"><b>Population by age, {profYear}</b><Fragment set:html={profChart("population")} /></div>
-    </div>
-    <p class="note">
-      <b>What can make them differ, besides the model:</b> <em>migration</em>: births only count
-      people born in the US, while the official population includes some 45 million people born
-      abroad (and excludes Americans who left), so the model's population must come out lower,
-      mostly at working ages. <em>Children</em>: child deaths are trained on counted US deaths
-      (CDC, 1995–2019), so for those years this part of the check is not independent; before 1995
-      and from 2020 it is. <em>Who is surveyed</em>:
-      only people living at home. Births and deaths by calendar year are approximate (a cohort is
-      counted at whole ages).
-    </p>
-  </section>
-
-  <!-- ===================================================== Explore -->
-  <section data-panel="explore">
-    <h3>Explore the model: how does it respond to each input?</h3>
-    <p>
-      Pick an output and an input to put on the x-axis; the other inputs stay at the fixed values.
-      This shows what the network has learned, including where it extrapolates.
-    </p>
-    <ModelExplorer />
-  </section>
-
-  <p class="note">Generated {ev.meta.generated_at}</p>
+  <p class="note">Evaluated {e.meta?.generated_at}</p>
 </VitacastLayout>
 
 <script>
-  import { MODELS } from "../../lib/models";
-  import { Trends } from "../../lib/predictor";
-  import { lineChart } from "../../lib/linechart";
+  import ev from "../../data/evaluation.json";
   import unData from "../../data/un_us_life_expectancy.json";
-  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".subtabs button")];
+  import { MODELS, FAMILIES, modelPicker } from "../../lib/models";
+  import { Trends, predictSurvival } from "../../lib/predictor";
+  import { lineChart } from "../../lib/linechart";
+  import { groupedBarChart } from "../../lib/barchart";
+  import { COLORS } from "../../lib/trainingReport";
+
+  // ---- Tabs (remembered in the address: #fit, #prediction, #assumption)
+  const tabBtns = [...document.querySelectorAll<HTMLButtonElement>(".subtabs button")];
   const panels = [...document.querySelectorAll<HTMLElement>("section[data-panel]")];
-  const show = (id: string) => {
+  const showTab = (id: string) => {
     if (!panels.some((p) => p.dataset.panel === id)) id = panels[0].dataset.panel!;
     panels.forEach((p) => (p.hidden = p.dataset.panel !== id));
-    buttons.forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+    tabBtns.forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
   };
-  buttons.forEach((b) => b.addEventListener("click", () => { history.replaceState(null, "", `#${b.dataset.tab}`); show(b.dataset.tab!); }));
-  show(location.hash.slice(1));
+  tabBtns.forEach((b) => b.addEventListener("click", () => { history.replaceState(null, "", `#${b.dataset.tab}`); showTab(b.dataset.tab!); }));
+  showTab(location.hash.slice(1));
 
-  // Life expectancy by calendar year, official (period) method, vs the UN (copy of Population age)
+  // ---- Data
+  type Group = { observed: (number | null)[]; predicted: number[]; n: number };
+  type Bin = { confidence: number; accuracy: number; n: number };
+  type Split = {  // every score on one set of people (scripts/evaluate_models.py, split_metrics)
+    n: number; deaths: number; cross_entropy: number; per_source: Record<string, { cross_entropy: number; n: number }>;
+    c_index: number; brier: number[]; integrated_brier: number;
+    calibration: Record<string, { predicted: number; observed: number; n: number }[]>; calibration_error: Record<string, number>;
+    risk_bins?: Record<string, { bin: [number, number]; predicted: number; observed: number; n: number }[]>;
+    risk_gap?: Record<string, number | null>;
+    reliability: Record<string, Bin[]>; survival_by_age: Record<string, Group>; entropy_people: number;
+  };
+  type EvModel = { name: string; fit?: Split; prediction?: Split;
+    entropy: { test_people: number; random_points: number }; influence?: number;
+    overfitting: { gap: number } };
+  const E = ev as any;
+  const HIDDEN = new Set(["Cox"]);  // off this page for now (its code stays)
+  const all = (E.models as EvModel[]).filter((m) => !HIDDEN.has(m.name));
+  // The trained networks (as offered on the other tabs); an older evaluation may name others
+  const nets = all.filter((m) => MODELS.some((x) => x.label === m.name));
+  const shown = nets.length ? nets : all;
+  const sc = E.self_consistency;
+  // US deaths: mean |predicted / UNWPP - 1| over the years UNWPP counted, split into calendar years
+  // with survey follow-up (seen) and without (not seen: before and after)
+  const [seen0, seen1] = (MODELS[0]?.data.data_years ?? [1971, 2019]) as number[];
+  const isSeen = (y: number) => y >= seen0 && y <= seen1;
+  const counted = (sc.years as number[]).filter((_, i) => sc.un_deaths[i] != null);
+  const deathGap = (name: string, seen: boolean) => {
+    const d = sc.models[name]?.deaths as (number | null)[] | undefined;
+    const g = (d ?? []).flatMap((p, i) => (p != null && sc.un_deaths[i] && isSeen(sc.years[i]) === seen
+      ? [Math.abs(p / sc.un_deaths[i] - 1)] : []));
+    return g.length ? g.reduce((a, b) => a + b, 0) / g.length : null;
+  };
+  const unGap = E.un as Record<string, { mean_abs_gap_years: number }> | undefined;
+  // Over-confidence: mean of (confidence - share correct), weighted by people (> 0: too sure)
+  const overconfidence = (s: Split | undefined, y: number) => {
+    const bins = s?.reliability?.[String(y)];
+    if (!bins?.length) return null;
+    const total = bins.reduce((t, b) => t + b.n, 0);
+    return bins.reduce((t, b) => t + b.n * (b.confidence - b.accuracy), 0) / total;
+  };
+
+  // ---- Metrics tables: value, rank among the networks, what it measures
+  const f3 = (x: number) => x.toFixed(3), f4 = (x: number) => x.toFixed(4);
+  const signed = (f: (x: number) => string) => (x: number) => (x > 0 ? "+" : x < 0 ? "−" : "") + f(Math.abs(x));
+  const pts = (x: number) => `${(100 * x).toFixed(100 * x < 1 ? 2 : 1)} pp`;  // percentage points
+  const pct0 = (x: number) => `${(100 * x).toFixed(0)}%`;
+  type Metric = { label: string; value: (m: EvModel) => number | null | undefined; fmt: (x: number) => string;
+    dir?: "low" | "high" | "zero"; what: string };
+  const sources = [...new Set(all.flatMap((m) => Object.keys(m.prediction?.per_source ?? {})))];
+  // The same scores on either set of people
+  const scores = (set: "fit" | "prediction"): [string, Metric[]][] => [
+    ["Accuracy", [
+      { label: "Cross-entropy", value: (m) => m[set]?.cross_entropy, fmt: f4, dir: "low",
+        what: "Probability given to what actually happened, in nats per person. What the networks are trained on." },
+      { label: "C-index", value: (m) => m[set]?.c_index, fmt: f3, dir: "high",
+        what: "Share of pairs where the one who died first had the higher 10-year risk. 0.5 = coin flip, 1 = always right." },
+      { label: `Least squares, years 1–${E.brier_years?.at(-1) ?? 15}`, value: (m) => m[set]?.integrated_brier, fmt: f4, dir: "low",
+        what: "Squared error of the predicted chance to be alive (Brier score)." },
+    ]],
+    ["Calibration", [
+      ...((E.calibration_years ?? [5, 10]) as number[]).map((y): Metric => ({ label: `${y}-year risk`,
+        value: (m) => m[set]?.risk_gap?.[String(y)], fmt: pts, dir: "low",
+        what: `Mean gap between predicted and observed risk of dying within ${y} years, over 1%-wide groups of predicted risk (weighted by people).` })),
+    ]],
+    ["Cross-entropy per source", sources.map((s): Metric => ({ label: s,
+      value: (m) => m[set]?.per_source?.[s]?.cross_entropy, fmt: f4, dir: "low",
+      what: "Sources differ in age and follow-up: compare networks, not sources." }))],
+  ];
+  const METRICS: Record<string, [string, Metric[]][]> = {
+    fit: scores("fit"),
+    prediction: [
+      ...scores("prediction"),
+      ["Generalisation", [
+        { label: "Overfitting gap", value: (m) => m.overfitting.gap, fmt: signed(f4), dir: "zero",
+          what: "Cross-entropy on the test people minus on the training people. About 0 = nothing memorised." },
+      ]],
+      ["Over-confidence (test people)", ((E.reliability_years ?? [5, 10]) as number[]).map((y): Metric => ({
+        label: `Within ${y} years`, value: (m) => overconfidence(m.prediction, y), fmt: signed(pts), dir: "zero",
+        what: `How much more sure the network is than it is right, for "dies / lives within ${y} years". Above 0 = too sure.` }))],
+      ["Official US numbers (never trained on)", [
+        { label: "Remaining life expectancy", value: (m) => unGap?.[m.name]?.mean_abs_gap_years, fmt: (x) => `${x.toFixed(2)} years`, dir: "low",
+          what: `Mean gap to UNWPP, at ages ${(E.un_ages ?? []).join(", ")} in ${(E.un_years ?? []).join(", ")}.` },
+        { label: `Deaths, years seen (${seen0}–${seen1})`, value: (m) => deathGap(m.name, true), fmt: pct0, dir: "low",
+          what: "Deaths the network expects among the real US population vs the deaths UNWPP counted: the gap (either way), averaged over the calendar years the surveys followed people." },
+        { label: "Deaths, years not seen", value: (m) => deathGap(m.name, false), fmt: pct0, dir: "low",
+          what: `The same over ${counted[0]}–${seen0 - 1} and ${seen1 + 1}–${counted.at(-1)}: no survey follow-up there, so the network extrapolates.` },
+      ]],
+    ],
+    assumption: [
+      ["Entropy (higher = less sure)", [
+        { label: "Training people", value: (m) => m.fit?.entropy_people, fmt: (x) => `${f3(x)} nats`,
+          what: "How spread out each training person's predicted age at death is, from their age at the exam." },
+        { label: "Test people", value: (m) => m.entropy.test_people, fmt: (x) => `${f3(x)} nats`,
+          what: "The same for the test people, whom it never saw. Close to the training value: it is not surer about people it learned from." },
+        { label: "Whole input space", value: (m) => m.entropy.random_points, fmt: (x) => `${f3(x)} nats`,
+          what: `The same at ${(E.n_points ?? 0).toLocaleString("en")} random inputs, birth years 1950–2050 included, also combinations nobody in the data has: there it should stay unsure, not drop below the people.` },
+      ]],
+      ["Input influence (lower = assumes less)", [
+        { label: "Random inputs", value: (m) => m.influence, fmt: f3, dir: "low",
+          what: "How strongly sex, income and birth year move the predicted risk (squared change of the log-odds), at the same random inputs." },
+      ]],
+    ],
+  };
+  // Rank among the networks, compared as displayed (ties share a rank)
+  const rank = (mt: Metric, m: EvModel) => {
+    const v = mt.value(m);
+    if (!mt.dir || v == null || !Number.isFinite(v)) return null;
+    const key = (x: number) => { const r = mt.dir === "high" ? -x : mt.dir === "zero" ? Math.abs(x) : x;
+      return +mt.fmt(r).replace("−", "-").replace(/[^\d.-]/g, ""); };
+    const vals = shown.map(mt.value).filter((x): x is number => x != null && Number.isFinite(x));
+    return { r: 1 + vals.filter((x) => key(x) < key(v)).length, of: vals.length };
+  };
+  const renderMetrics = (tab: string, m: EvModel) => {
+    document.getElementById(`${tab}-metrics`)!.innerHTML =
+      `<table><thead><tr><th>Metric</th><th>Value</th><th>Rank</th><th>What it measures</th></tr></thead><tbody>` +
+      METRICS[tab].filter(([, rows]) => rows.length).map(([group, rows]) => `<tr class="group"><td colspan="4">${group}</td></tr>` + rows.map((mt) => {
+        const v = mt.value(m), r = rank(mt, m);
+        return `<tr><td>${mt.label}</td><td class="num${r?.r === 1 && r.of > 1 ? " best" : ""}">${v == null || !Number.isFinite(v) ? "–" : mt.fmt(v)}</td>` +
+          `<td class="sub rank">${r ? `${r.r} of ${r.of}` : ""}</td><td class="sub">${mt.what}</td></tr>`;
+      }).join("")).join("") + "</tbody></table>";
+  };
+
+  // ---- Charts: data as dots, the network dashed, "perfect" dashed grey
+  const MISSING = '<p class="note">Not computed yet: rerun scripts/evaluate_models.py.</p>';
+  const perfect = (x: number[]) => ({ label: "perfect", y: x.map((p) => p / 100), color: "#bbb", dashed: true });
+  const netLegend = (x: number[]) => ({ label: "network", y: x.map(() => null), color: "#777", dashed: true });
+  const up = (v: number) => Math.ceil(v * 10 + 0.5) / 10;
+  // when: the time the chart's numbers were computed (default: the evaluation run)
+  type Chart = { draw: (m: EvModel) => string; note: string; when?: (m: EvModel) => string | undefined; whenLabel?: string };
+  const splitCharts = (set: "fit" | "prediction", who: string): Record<string, Chart> => ({
+    survival: { note: `Share still alive after the exam, by age at the exam. Dots: what happened to the ${who} (Kaplan–Meier, while at least 50 are still followed); dashed: the network's prediction for the same people.`,
+      draw: (m) => {
+        const groups = m[set]?.survival_by_age;
+        if (!groups) return MISSING;
+        const x = E.survival_years as number[];
+        const entries = Object.entries(groups);
+        return lineChart(x, [
+          ...entries.map(([g, d], i) => ({ label: `age ${g.replace("-", "–")}`, y: d.observed, color: COLORS[i % COLORS.length], points: true })),
+          ...entries.map(([g, d], i) => ({ label: `${g}: network`, y: d.predicted, color: COLORS[i % COLORS.length], dashed: true, legend: false })),
+          netLegend(x),
+        ], { xLabel: "Years after the exam", yLabel: "Still alive", yMin: 0, yMax: 1, height: 340 });
+      } },
+    risk: { note: `Does the predicted risk come true? The ${who} grouped by predicted risk of dying within 5 or 10 years, in 2%-wide steps (groups of at least 50 people). Each dot: if the network says x%, the share that truly died (Kaplan–Meier). On the dashed diagonal = the risk came true.`,
+      draw: (m) => {
+        const rb1 = m[set]?.risk_bins;
+        if (!rb1) return MISSING;
+        // The evaluation stores 1%-wide groups; shown in 2%-wide steps: neighbouring groups merged,
+        // predicted and observed risk averaged weighted by their number of people
+        type G = { bin: [number, number]; predicted: number; observed: number; n: number };
+        const STEP = 0.02;
+        const merge = (gs: G[]): G[] => {
+          const by = new Map<number, G>();
+          for (const g of gs) {
+            const k = Math.floor(g.bin[0] / STEP + 1e-9), o = by.get(k);
+            if (!o) { by.set(k, { ...g, bin: [k * STEP, (k + 1) * STEP] }); continue; }
+            const n = o.n + g.n;
+            by.set(k, { bin: o.bin, n, predicted: (o.predicted * o.n + g.predicted * g.n) / n,
+              observed: (o.observed * o.n + g.observed * g.n) / n });
+          }
+          return [...by.values()].filter((g) => g.n >= 50).sort((a, b) => a.bin[0] - b.bin[0]);  // at least 50 people
+        };
+        const rb = Object.fromEntries(Object.entries(rb1).map(([y, gs]) => [y, merge(gs as G[])]));
+        const years = Object.keys(rb);
+        const top = Math.max(0.01, ...years.flatMap((y) => rb[y].flatMap((g) => [g.bin[1], g.observed])));
+        // Dots at the group centres (in %), whatever the step width
+        const mid = (g: { bin: [number, number] }) => +(50 * (g.bin[0] + g.bin[1])).toFixed(2);
+        const x = [...new Set([0, ...years.flatMap((y) => rb[y].map(mid)), Math.ceil(top * 100)])].sort((a, b) => a - b);
+        return lineChart(x, [
+          perfect(x),
+          ...years.map((y, i) => {
+            const at = new Map(rb[y].map((g) => [mid(g), g.observed]));
+            return { label: `within ${y} years`, y: x.map((p) => at.get(p) ?? null), color: COLORS[i], points: true };
+          }),
+        ], { xLabel: "Predicted risk of dying (%)", yLabel: "Observed share that died", yMin: 0, yMax: Math.min(1, up(top)), height: 340 });
+      } },
+    error: { note: "Squared error of the predicted chance to be alive, by years after the exam (lower = better). Further ahead is harder to predict.",
+      draw: (m) => {
+        const b = m[set]?.brier;
+        if (!b) return MISSING;
+        return lineChart(E.brier_years, [{ label: "squared error", y: b, color: COLORS[0] }],
+          { xLabel: "Years after the exam", yLabel: "Squared error", yMin: 0, yMax: Math.ceil(Math.max(...b) * 120) / 100,
+            yFormat: (x: number) => x.toFixed(2), height: 340 });
+      } },
+  });
+
+  // US life expectancy by calendar year, official (period) method: network vs UNWPP
   type Sex = "Female" | "Male";
-  const un = unData as unknown as { years: number[]; Female: number[][]; Male: number[][]; population: Record<Sex, number[][]> };
-  const d = MODELS[0].data;
-  const [Y0, Y1] = d.trend_years;
-  const years = Array.from({ length: Y1 - Y0 + 1 }, (_, i) => Y0 + i);
+  const un = unData as unknown as { years: number[]; Female: number[][]; Male: number[][]; population: Record<Sex, number[][]>;
+    qx?: Record<Sex, number[][]> };
   const unLast = un.years[un.years.length - 1];
   const ages = Array.from({ length: 101 }, (_, i) => i);
   const weighted = (year: number, f: (s: Sex, a: number) => number) => {
     const i = un.years.indexOf(Math.min(Math.max(year, un.years[0]), unLast));
     let sum = 0, w = 0;
-    for (const s of ["Female", "Male"] as Sex[]) for (const a of ages) { const n = un.population[s][i][a]; sum += n * f(s, a); w += n; }
+    for (const s of ["Female", "Male"] as Sex[]) for (const a of ages) { const k = un.population[s][i][a]; sum += k * f(s, a); w += k; }
     return sum / w;
   };
-  const trendEl = document.getElementById("un-trend")!;
-  const netColors = JSON.parse(trendEl.dataset.colors ?? "{}") as Record<string, string>;
-  const FALLBACK = ["#13294d", "#2f8f5b", "#8e44ad", "#c94f6d", "#5fb985"];  // a network without a set colour
-  const periods = MODELS.map((m, i) => {
-    const t = new Trends(m.data, undefined);
-    return { label: m.label, y: years.map((y) => weighted(y, (s, a) => t.period(s, a, y))),
-      color: netColors[m.label] ?? FALLBACK[i % FALLBACK.length], dashed: true };  // model: dashed
-  });
-  const obs = years.map((y) => { const i = un.years.indexOf(y); return i < 0 ? null : weighted(y, (s, a) => un[s][i][a]); });
-  const all = [...periods.flatMap((p) => p.y), ...obs.filter((x): x is number => x !== null)];
-  trendEl.innerHTML = "<b>Life expectancy by calendar year: every network vs the UN</b>" +
-    lineChart(years, [
-      ...periods,
-      { label: "UN, USA", y: obs, color: "#e07a2e" },
-    ], { xLabel: "Calendar year", yLabel: "Expected age at death",
-      yMin: Math.floor((Math.min(...all) - 0.5) / 5) * 5, yMax: Math.ceil((Math.max(...all) + 0.5) / 5) * 5,
+  const YEARS = [1950, 2050];  // calendar years shown on the US charts
+  // The spread of the age at death in one calendar year: the 10% and 90% points of when the
+  // whole population dies (both sexes, every age weighted by its UNWPP population, each person
+  // alive at their age) if that year's death rates held for the rest of their lives.
+  // q(s, k): probability of dying at age k (k = 0..kMax; the last age closes the table).
+  const SPREAD = [0.1, 0.9];
+  const spread = (year: number, q: (s: Sex, k: number) => number, kMax: number): number[] => {
+    const i = un.years.indexOf(Math.min(Math.max(year, un.years[0]), unLast));
+    const cdf = new Float64Array(kMax + 2);  // share dead by exact age x
+    let W = 0;
+    for (const s of ["Female", "Male"] as Sex[]) {
+      const L = new Float64Array(kMax + 2);  // alive at exact age x, from birth
+      L[0] = 1;
+      for (let k = 0; k <= kMax; k++) L[k + 1] = L[k] * (1 - Math.min(1, q(s, k)));
+      for (const a of ages) {
+        const w = un.population[s][i][a];
+        if (!(L[a] > 0) || !w) continue;
+        W += w;
+        for (let x = a; x <= kMax + 1; x++) cdf[x] += w * (1 - L[x] / L[a]);
+      }
+    }
+    return SPREAD.map((p) => {
+      for (let x = 1; x <= kMax + 1; x++) {
+        const c0 = cdf[x - 1] / W, c1 = cdf[x] / W;
+        if (c1 >= p) return x - 1 + (c1 > c0 ? (p - c0) / (c1 - c0) : 0);
+      }
+      return kMax + 1;
+    });
+  };
+  const lifeExpectancy = (m: EvModel) => {
+    const mod = MODELS.find((x) => x.label === m.name);
+    if (!mod) return '<p class="note">This network has no predictor file.</p>';
+    const d = mod.data, [Y0, Y1] = [Math.max(d.trend_years[0], YEARS[0]), Math.min(d.trend_years[1], YEARS[1])];
+    const years = Array.from({ length: Y1 - Y0 + 1 }, (_, i) => Y0 + i);
+    const t = new Trends(d, undefined);
+    const net = years.map((y) => weighted(y, (s, a) => t.period(s, a, y)));
+    const obs = years.map((y) => { const i = un.years.indexOf(y); return i < 0 ? null : weighted(y, (s, a) => un[s][i][a]); });
+    const kMax = d.age_min + d.base_logit.length - 1;
+    const netSpread = years.map((y) => spread(y, (s, k) => t.hazard(s, k, y), kMax));
+    const unSpread = years.map((y) => {
+      const i = un.years.indexOf(y);
+      return i < 0 || !un.qx ? null : spread(y, (s, k) => un.qx![s][i][Math.min(k, 100)], 100);
+    });
+    const vals = [...net, ...obs.filter((x): x is number => x !== null), ...netSpread.flat(),
+      ...unSpread.flatMap((v) => v ?? [])];
+    return lineChart(years, [
+      { label: "UNWPP, USA", y: obs, color: COLORS[1], points: true },
+      ...(un.qx ? [0, 1].map((j) => ({ label: "UNWPP: 10% and 90% of ages at death", y: unSpread.map((v) => v?.[j] ?? null),
+        color: COLORS[1], points: true, opacity: 0.4, legend: j === 0 })) : []),
+      { label: "network", y: net, color: COLORS[0], dashed: true },
+    ], { xLabel: "Calendar year", yLabel: "Age at death", height: 340,
+      bands: [{ label: "network: 10–90% of ages at death", lo: netSpread.map((v) => v[0]), hi: netSpread.map((v) => v[1]),
+        color: COLORS[0], opacity: 0.15 }],
+      yMin: Math.floor((Math.min(...vals) - 0.5) / 5) * 5, yMax: Math.ceil((Math.max(...vals) + 0.5) / 5) * 5,
       yFormat: (x: number) => x.toFixed(0),
-      markers: [{ x: d.data_years[0], label: "survey data" }, { x: d.data_years[1], label: "ends" }],
-      shades: [{ from: unLast, to: Y1, label: "extrapolated" }] });
+      shades: [{ from: Y0, to: d.data_years[0], label: "no training data" },
+        { from: d.data_years[1], to: Y1, label: "no training data" }] });
+  };
+  // Grey bands for the calendar years without any survey follow-up (the same for every network)
+  const noData = (years: number[]) => {
+    const dy = MODELS[0]?.data.data_years;
+    if (!dy) return [];
+    return [{ from: years[0], to: dy[0], label: "no training data" },
+      { from: dy[1], to: years.at(-1)!, label: "no training data" }];
+  };
+  const mil = (x: number) => `${(x / 1e6).toFixed(x < 1e7 ? 1 : 0)} M`;
+  const deaths = (m: EvModel) => {
+    const r = sc.models[m.name];
+    if (!r) return MISSING;
+    const vals = [...sc.un_deaths, ...r.deaths].filter((v): v is number => v != null);
+    return lineChart(sc.years, [
+      { label: "UNWPP, USA", y: sc.un_deaths, color: COLORS[1], points: true },
+      { label: "network", y: r.deaths, color: COLORS[0], dashed: true },
+    ], { xLabel: "Calendar year", yLabel: "Deaths per year", yMin: 0, height: 340,
+      yMax: Math.max(...vals) * 1.08, yFormat: mil, shades: noData(sc.years) });
+  };
 
-  // UN table: which network's rows to show
-  const netButtons = [...document.querySelectorAll<HTMLButtonElement>(".netpick button")];
-  netButtons.forEach((b) => b.addEventListener("click", () => {
-    netButtons.forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll<HTMLTableRowElement>("#un-table tbody tr").forEach((r) => (r.hidden = r.dataset.net !== b.dataset.net));
-  }));
+  // ---- Assumption: how sure is the network about a person's age at death, by birth year?
+  // Per person (one sex, one income decile) from age 18: the spread of the predicted age at death,
+  // as exp(entropy) = the number of equally likely years it amounts to. Averaged over sexes and deciles.
+  // Without data a network can only be sure because of what it assumes: a cautious one widens there.
+  const BIRTH = [1870, 2050], STEP = 5, AGE0 = 18;
+  const births = Array.from({ length: (BIRTH[1] - BIRTH[0]) / STEP + 1 }, (_, i) => BIRTH[0] + i * STEP);
+  const spreadCache = new Map<string, number[]>();
+  const spreadYears = (id: string) => {
+    if (spreadCache.has(id)) return spreadCache.get(id)!;
+    const d = MODELS.find((x) => x.id === id)!.data;
+    const out = births.map((b) => {
+      let sum = 0, n = 0;
+      for (const sex of ["Female", "Male"] as const) for (const income of d.income_deciles) {
+        const S = predictSurvival(d, { age: AGE0, birthYear: b, sex, income });
+        let H = 0;
+        for (let k = 0; k < S.length; k++) {
+          const p = S[k] - (S[k + 1] ?? 0);  // dies at this age (the last age closes the table)
+          if (p > 0) H -= p * Math.log(p);
+        }
+        sum += Math.exp(H); n++;
+      }
+      return sum / n;
+    });
+    spreadCache.set(id, out);
+    return out;
+  };
+  const outsideChart = (m: EvModel) => {
+    const id = idOf(m.name);
+    if (!id) return '<p class="note">This network has no predictor file.</p>';
+    const [b0, b1] = (E.birth_years ?? [1888, 2000]) as number[];
+    const y = spreadYears(id);
+    const ref = id === "standard" ? null : spreadYears("standard");
+    const vals = [...y, ...(ref ?? [])];
+    return lineChart(births, [
+      ...(ref ? [{ label: "CrossEnt (no penalty)", y: ref, color: REF_GREY, dashed: true }] : []),
+      { label: FAMILIES.find((f) => f.match(id))?.label ?? m.name, y, color: COLORS[0], dashed: true },
+    ], { xLabel: "Birth year", yLabel: "Spread of age at death (years)", height: 340,
+      yMin: 0, yMax: fixedTop(80, vals),
+      yFormat: (x: number) => x.toFixed(0),
+      shades: [{ from: BIRTH[0], to: b0, label: "no training data" }, { from: b1, to: BIRTH[1], label: "no training data" }] });
+  };
+
+  // The same spread (exp of the mean entropy, in years) for the training people, the test people
+  // and random inputs over the whole input space: the network next to CrossEnt
+  // A fixed top for the Assumption charts, so switching networks does not move the scale;
+  // raised in steps of 10 only for a network that goes above it
+  const fixedTop = (top: number, vals: (number | null)[]) =>
+    Math.max(top, Math.ceil(Math.max(...vals.filter((v): v is number => v != null)) / 10) * 10);
+  const REF_GREY = "#999";  // CrossEnt, the reference, in both Assumption charts
+  const PLACES = ["Training people", "Test people", "Whole input space"];
+  const placeSpread = (m: EvModel) => [m.fit?.entropy_people, m.entropy.test_people, m.entropy.random_points]
+    .map((h) => (h == null ? null : +Math.exp(h).toFixed(1)));
+  const places = (m: EvModel) => {
+    const ref = shown.find((x) => idOf(x.name) === "standard");
+    const fam = FAMILIES.find((f) => f.match(idOf(m.name) ?? ""))?.label ?? m.name;
+    return groupedBarChart(PLACES, [
+      ...(ref && ref !== m ? [{ name: "CrossEnt (no penalty)", values: placeSpread(ref), color: REF_GREY }] : []),
+      { name: fam, values: placeSpread(m), color: COLORS[0] }],
+      { y: "Spread of age at death (years)" }, 340, fixedTop(60, [...placeSpread(m), ...(ref ? placeSpread(ref) : [])]));
+  };
+
+  const CHARTS: Record<string, Record<string, Chart>> = {
+    fit: splitCharts("fit", "training people"),
+    prediction: {
+      ...splitCharts("prediction", "test people"),
+      lifeExpectancy: { draw: lifeExpectancy, whenLabel: "Network trained", when: (m) => MODELS.find((x) => x.label === m.name)?.data.meta?.generated_at, note: "Life expectancy of the whole US population (both sexes, weighted by UNWPP's population) by calendar year, the official (period) way: one year's death rates applied for the rest of life. Shaded: the range the network predicts, where the middle 80% of that population would die (10% die before the lower edge, 10% after the upper edge); light dots: the same range from UNWPP. Grey: years without any survey follow-up, where the network extrapolates." },
+      deaths: { draw: deaths, when: () => sc.generated_at ?? E.meta?.generated_at, note: "Deaths the network expects among the real US population of each year: UNWPP's population by age and sex, times the network's yearly risk for someone of that age, sex and birth year (income unknown: averaged over the income deciles). UNWPP publishes the population up to 2023." },
+
+    },
+    assumption: {
+      places: { draw: places, note: "How sure the network is about when someone dies, as the number of equally likely years its prediction amounts to (exp of the mean entropy). Training people: whom it learned from. Test people: whom it never saw; about the same means it is not surer about people it memorised. Whole input space: random sex, income, birth year (1950–2050 included) and age, also combinations nobody in the data has. There it has no data to be sure about, so it should not be surer than for real people." },
+      outside: { draw: outsideChart, whenLabel: "Network trained", when: (m) => MODELS.find((x) => x.label === m.name)?.data.meta?.generated_at,
+        note: `How sure is the network about when a ${AGE0}-year-old dies? The spread of the predicted age at death, as the number of equally likely years it amounts to (exp of the entropy), for one person (one sex, one income level; averaged over both sexes and the 10 income levels), by birth year. Grey: birth years nobody in the training data has. There the data cannot tell the network anything, so any certainty comes from its assumptions: the line should rise, not stay low or drop.` },
+    },
+  };
+
+  // ---- Model choice (shared with the other tabs) and chart switches
+  const select = document.getElementById("model") as HTMLSelectElement;
+  // The model shown: its evaluation entry, picked by family and setting (lib/models.ts)
+  const idOf = (name: string) => MODELS.find((x) => x.label === name)?.id;
+  let pickedId = "standard";
+  const current = () => shown.find((m) => idOf(m.name) === pickedId) ?? shown[0];
+  const view: Record<string, string> = { fit: "survival", prediction: "survival", assumption: "places" };
+  // Which people the chart is about, so the reader knows what they are looking at
+  const chartTitle = (tab: string, v: string) =>
+    tab === "fit" ? "Training data"
+    : tab === "prediction" ? (["lifeExpectancy", "deaths"].includes(v) ? "Official US numbers (UNWPP)" : "Test data")
+    : "Certainty inside and outside the data";
+  const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short",
+    year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const renderChart = (tab: string) => {
+    const c = CHARTS[tab][view[tab]];
+    document.getElementById(`${tab}-chart`)!.innerHTML = c.draw(current());
+    document.getElementById(`${tab}-note`)!.textContent = c.note;
+    const when = (c.when ?? (() => E.meta?.generated_at))(current());
+    document.getElementById(`${tab}-stamp`)!.textContent = when ? `${c.whenLabel ?? "Computed"} ${stamp(when)}` : "Computed: unknown";
+    const title = document.getElementById(`${tab}-title`)!;
+    title.textContent = chartTitle(tab, view[tab]);
+    title.hidden = !title.textContent;
+  };
+  document.querySelectorAll<HTMLElement>(".pill[data-chart]").forEach((pill) => {
+    const tab = pill.dataset.chart!;
+    const btns = pill.querySelectorAll<HTMLButtonElement>("button");
+    btns.forEach((b) => b.addEventListener("click", () => {
+      view[tab] = b.dataset.view!;
+      btns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+      renderChart(tab);
+    }));
+  });
+  const renderModel = () => Object.keys(METRICS).forEach((tab) => { renderMetrics(tab, current()); renderChart(tab); });
+  pickedId = modelPicker(select, shown.map((m) => idOf(m.name)).filter((id): id is string => !!id),
+    (id) => { pickedId = id; renderModel(); });
+  renderModel();
 </script>
 
 <style>
+  .picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .picker label { font-weight: 600; color: #13294d; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 300px; }
   .subtabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid #13294d; margin: 16px 0 8px; }
-  .subtabs button { border: 0; background: #eef1f6; color: #13294d; padding: 7px 14px; cursor: pointer;
-    border-radius: 6px 6px 0 0; font: inherit; }
+  .subtabs button { border: 0; background: #eef1f6; color: #13294d; padding: 7px 18px; cursor: pointer;
+    border-radius: 6px 6px 0 0; font: inherit; font-weight: 600; }
   .subtabs button.active { background: #13294d; color: #fff; }
-  .summary { border-collapse: collapse; margin: 8px 0; }
-  .summary th, .summary td { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
-  .summary th { color: #13294d; }
-  .summary.small th, .summary.small td { padding: 3px 8px; font-size: 0.9em; }
-  .summary .best { font-weight: 700; color: #3a8f6b; }
-  .sub { font-weight: 400; font-size: 0.8em; color: #888; }
-  .diff { font-size: 0.8em; margin-left: 6px; }
-  .diff.good { color: #3a8f6b; }
-  .diff.off { color: #c94f6d; }
-  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  :global(.md.question) { margin: 12px 0 4px; }
+  .stamp { margin: 2px 0 0; font-size: 0.8rem; color: #999; }
+  .chart-title { margin: 0 0 8px; font-size: 1.05rem; color: #13294d; }
+  .card + .metrics { margin-top: 16px; }
+  .pill { display: inline-flex; flex-wrap: wrap; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
+  .pill button { font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
+    background: #fff; color: #13294d; cursor: pointer; }
+  .pill button:hover { background: #eef1f6; }
+  .pill button[aria-pressed="true"] { background: #13294d; color: #fff; }
+  .metrics :global(table) { border-collapse: collapse; margin: 0 0 12px; }
+  .metrics :global(th), .metrics :global(td) { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
+  .metrics :global(th) { color: #13294d; }
+  .metrics :global(.group td) { font-weight: 700; color: #13294d; padding-top: 12px; border-bottom: 1px solid #ccd3df; }
+  .metrics :global(.num) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .metrics :global(.best) { font-weight: 700; color: #3a8f6b; }
+  .metrics :global(.sub) { font-size: 0.85em; color: #888; }
+  .metrics :global(.rank) { white-space: nowrap; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
   .chart :global(.tick) { font-size: 12px; fill: #666; }
   .chart :global(.axis) { font-size: 12px; fill: #333; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
-  .chart :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
   .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
-  .card :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
-  .card :global(.tick) { font-size: 12px; fill: #666; }
-  .card :global(.axis) { font-size: 12px; fill: #333; }
-  .card :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
-  .card :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
-  .netpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 4px; font-weight: 600; color: #13294d; }
-  .netpick button { border: 1px solid #ccd3df; background: #fff; border-radius: 14px; padding: 2px 10px; cursor: pointer; font: inherit; font-weight: 400; }
-  .netpick button.active { background: #eef1f6; border-color: #13294d; }
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 0 20px; }
 </style>

@@ -1,105 +1,146 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import TrainingReport from "../../components/TrainingReport.astro";
+import TrainingData from "../../components/TrainingData.astro";
 import t from "../../data/training.json";
 ---
 
 <VitacastLayout title="Training">
-  <h2>How did training go?</h2>
-  <p>
-    Each network is trained on all sources at once: the NHANES, NHIS and NHEFS surveys (adults)
-    and counted US deaths of children (CDC). The UN life tables are not trained on: they are the
-    test on the Validation tab. The data are weighted to the US population: every survey
-    person-year counts for the Americans of its age band and sex it stands for, and the CDC
-    counts (every US child) weigh their true size. Every network starts from the age-only network of the
-    <a href="/vitacast/pretraining/">Pre-training</a> tab, with every input effect at 0.
-    {t.meta.test_mode && <span class="badge">test mode</span>}
-  </p>
-
   <div class="card picker">
     <label for="model">Model</label>
     <select id="model"></select>
   </div>
 
-  <h3>Fit to the data, by age</h3>
-  <div class="card"><div id="fit" class="chart"></div></div>
-  <p class="note">
-    Risk of dying within the year at each age (log scale). Solid lines are data (the UN included),
-    dashed lines the network. <b>NHANES, NHIS, NHEFS, CDC</b> (faint, one colour
-    each): what each source's data show (deaths ÷ person-years, or ÷ births for infants), with
-    the network's prediction for exactly the same people or cells as a faint dashed line in the
-    same colour (each person's own predicted risk at every age they were observed, weighted by
-    their time at that age; for the counted deaths, the cell's risk averaged over the income
-    levels, weighted by its size). <b>Pooled</b>: all training data in one curve (every source by
-    its true size; drawn across ages where no one died). <b>Network</b> (dark blue, dashed): the
-    network's prediction for all those people and cells together, to compare with Pooled. <b>UN</b> (red): the official US life tables
-    over the same calendar years, not trained on. Where data and network overlap, the network
-    reproduces the data. Training data only; on the training people the network can follow the
-    data more closely than on new people (see Validation › Overfitting).
-  </p>
+  <h2>How did training go?</h2>
+  <div class="stats" id="stats"></div>
+  <p class="note" id="stop"></p>
 
-  <TrainingReport />
+  
+
+  
+  <TrainingData layout="simple" title="Training data" />
+
+  <h3>Fit to the data</h3>
+  <div class="card">
+    <div class="pill" role="group" aria-label="Group by">
+      <button type="button" data-factor="sex" aria-pressed="true">Sex</button>
+      <button type="button" data-factor="income" aria-pressed="false">Income</button>
+      <button type="button" data-factor="birth_year" aria-pressed="false">Birth year</button>
+    </div>
+    <div id="fit" class="chart"></div>
+  </div>
+
+  <TrainingReport dataTable={false} stats={false} />
 </VitacastLayout>
 
 <script>
-  import { renderTraining, lossText, COLORS, sig, sourceLabel, sourceColor, DATA_OPACITY, POOLED_COLOR, UN_COLOR,
-    type Training } from "../../lib/trainingReport";
+  import { renderTraining, COLORS, sig, DATA_OPACITY, type Training } from "../../lib/trainingReport";
   import { lineChart } from "../../lib/linechart";
+  import { modelPicker } from "../../lib/models";
 
-  type Pair = { observed: (number | null)[]; predicted: (number | null)[] };
-  type Fit = { ages: number[]; sources: Record<string, Pair>; pooled?: Pair; un?: (number | null)[] };
-  type Run = Training & { fit_by_age?: Fit };
+  type Pair = { observed: (number | null)[]; predicted: (number | null)[]; person_years?: number };
+  type FitByGroup = { ages: number[]; sex?: Record<string, Pair>; income: Record<string, Pair>; birth_year: Record<string, Pair> };
+  type ByX = { x: number[]; bands: string[]; observed: (number | null)[][]; predicted: (number | null)[][] };
+  type Run = Training & { fit_by_group?: FitByGroup; fit_by_x?: Record<string, ByX> };
   // Every training*.json is one model's record (scripts/train_neural.py); standard first
   const files = import.meta.glob<Run>("../../data/training*.json", { eager: true, import: "default" });
+  const rank = (t: Run) => (t.regu_lambda && t.maxent_T ? 2e6 : t.regu_lambda ? 1e6 + t.regu_lambda : t.maxent_T ?? 0);
   const runs = Object.entries(files)
     // model id from the file name, as in lib/models.ts: training.json = "standard", training_<id>.json
     .map(([file, t]) => ({ ...t, model_id: t.model_id ?? file.match(/training_(.+)\.json$/)?.[1] ?? "standard" }))
-    .sort((a, b) => (a.maxent_T ?? 0) - (b.maxent_T ?? 0));  // standard first, then by increasing T
+    .sort((a, b) => rank(a) - rank(b));  // CrossEnt, MaxEnt by T, Regu by lambda, then Both
 
-  function renderFit(f: Fit | undefined) {
-    const el = document.getElementById("fit")!;
-    if (!f) { el.innerHTML = '<p class="note">Not recorded for this run: rebuild to see it.</p>'; return; }
-    const log = (v: number | null) => (v === null || v <= 0 ? null : Math.log10(v));
-    // Same style as Pre-training. Convention: data solid (the UN too), network dashed. Per source
-    // (one colour each) data and network 65% transparent; all training data pooled, the network's
-    // prediction for it and the UN in full, the pooled network line drawn last, on top.
-    // Legend as on Pre-training: the sources, Pooled, UN, Network. The network's prediction per
-    // source is drawn faint in the source's colour (dashed) but not listed separately.
-    const src = Object.entries(f.sources);
-    const lines = [
-      ...src.map(([name, s], i) => ({ label: sourceLabel(name), y: s.observed.map(log),
-        color: sourceColor(name, i), opacity: DATA_OPACITY })),
-      ...src.map(([name, s], i) => ({ label: `${sourceLabel(name)}: network`, y: s.predicted.map(log),
-        color: sourceColor(name, i), dashed: true, opacity: DATA_OPACITY, legend: false })),
-      ...(f.pooled ? [{ label: "Pooled", y: f.pooled.observed.map(log), color: POOLED_COLOR, connect: true }] : []),
-      ...(f.un ? [{ label: "UN (not trained on)", y: f.un.map(log), color: UN_COLOR }] : []),
-      ...(f.pooled ? [{ label: "Network", y: f.pooled.predicted.map(log), color: COLORS[0], dashed: true, connect: true }] : []),
+  const log = (v: number | null) => (v === null || v <= 0 ? null : Math.log10(v));
+  const yFormat = (v: number) => { const p = 10 ** v; return p >= 0.01 ? `${+(100 * p).toPrecision(2)}%` : `${sig(100 * p)}%`; };
+
+  // One factor: per group, data (dots, faint) and the network (dashed), in the group's colour
+  function renderGroups(id: string, ages: number[], groups: Record<string, Pair> | undefined) {
+    const el = document.getElementById(id)!;
+    if (!groups) { el.innerHTML = '<p class="note">Not recorded for this run: retrain to see it.</p>'; return; }
+    const entries = Object.entries(groups).filter(([, g]) => g.observed.some((v) => v !== null));  // too small: no line
+    // As on Pre-training: above 100 only a handful of person-years (shown as no data)
+    const MAX_DATA_AGE = 100;
+    const upTo100 = (y: (number | null)[]) => y.map((v, a) => (ages[a] > MAX_DATA_AGE ? null : v));
+    const data = entries.map(([label, g], i) => ({ label: label.replace(/^born /, ""), y: upTo100(g.observed.map(log)),
+      color: COLORS[i % COLORS.length], opacity: DATA_OPACITY, points: true }));
+    // The network over every age: beyond the data, its extrapolation
+    const lines = [...data,
+      ...entries.map(([label, g], i) => ({ label: `${label}: network`, y: g.predicted.map(log),
+        color: COLORS[i % COLORS.length], dashed: true, legend: false })),
     ];
-    const yMin = -4, yMax = 0;  // fixed: 0.01% to 100% per year (log), ticks at each power of 10
-    el.innerHTML = "<b>Risk of dying within the year, by age: data (solid) and network (dashed)</b>" + lineChart(
-      f.ages, lines.map((l) => ({ ...l, y: l.y.map((v) => (v === null ? null : Math.max(v, yMin))) })),
-      { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax, height: 380,
-        yFormat: (v: number) => { const p = 10 ** v; return p >= 0.01 ? `${+(100 * p).toPrecision(2)}%` : `${sig(100 * p)}%`; } });
+    const all = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
+    const yMin = Math.floor(Math.max(Math.min(...all), -5)), yMax = Math.min(0, Math.ceil(Math.max(...all)));
+    // Shaded: ages without data in any group
+    const firstData = Math.min(...data.map((l) => l.y.findIndex((v) => v !== null)).filter((i) => i >= 0));
+    const lastData = Math.max(...data.map((l) => l.y.findLastIndex((v) => v !== null)));
+    const shades = [...(firstData > 0 ? [{ from: ages[0], to: ages[firstData], label: "no data" }] : []),
+                    ...(lastData < ages.length - 1 ? [{ from: ages[lastData + 1], to: ages[ages.length - 1], label: "no data" }] : [])];
+    el.innerHTML = lineChart(ages,
+      lines.map((l) => ({ ...l, y: l.y.map((v) => (v === null ? null : Math.max(v, yMin))) })),
+      { xLabel: "Age", yLabel: "Risk per year (log)", yMin, yMax, height: 360, yFormat, shades,
+        yTicks: Array.from({ length: yMax - yMin + 1 }, (_, i) => yMin + i) });
   }
 
+  // Income and birth year on the x axis, one line per age band (fit_by_x, written when the
+  // network is trained, from exactly its training people): dots where they have enough
+  // person-years, the network dashed for the same people
+  const X_AXIS: Record<string, { label: string; ticks: number[]; min: number; max: number }> = {
+    income: { label: "Household income (ratio to the poverty line; 5 = 5 or more)", ticks: [0, 1, 2, 3, 4, 5], min: 0, max: 5 },
+    birth_year: { label: "Birth year", ticks: [1890, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000], min: 1885, max: 2005 },
+  };
+  function renderByX(id: string, f: ByX | undefined, key: string) {
+    const el = document.getElementById(id)!;
+    if (!f) { el.innerHTML = '<p class="note">Not recorded for this run: retrain the network to see it.</p>'; return; }
+    const ax = X_AXIS[key];
+    const x = [ax.min, ...f.x, ax.max];  // the ends of the axis, without values
+    const pad = (v: (number | null)[]) => [null, ...v.map(log), null];
+    const lines = [
+      ...f.bands.map((b, j) => ({ label: `age ${b}`, y: pad(f.observed[j]), color: COLORS[j % COLORS.length],
+        opacity: DATA_OPACITY, points: true })),
+      ...f.bands.map((b, j) => ({ label: `${b}: network`, y: pad(f.predicted[j]), color: COLORS[j % COLORS.length],
+        dashed: true, legend: false })),
+    ];
+    const all = lines.flatMap((l) => l.y).filter((v): v is number => v !== null);
+    const yMin = Math.floor(Math.max(Math.min(...all), -5)), yMax = Math.min(0, Math.ceil(Math.max(...all)));
+    el.innerHTML = lineChart(x, lines, { xLabel: ax.label, yLabel: "Risk per year (log)", yMin, yMax, height: 360, yFormat,
+      xTicks: ax.ticks, yTicks: Array.from({ length: yMax - yMin + 1 }, (_, i) => yMin + i) });
+  }
+
+  // Pill switch: one factor at a time
+  type Factor = "sex" | "income" | "birth_year";
+  let factor: Factor = "sex", current: Run | undefined;
+  const renderFit = () => {
+    const f = current?.fit_by_group;
+    if (factor === "sex") renderGroups("fit", f?.ages ?? [], f?.sex);
+    else renderByX("fit", current?.fit_by_x?.[factor], factor);
+  };
+  const pillBtns = document.querySelectorAll<HTMLButtonElement>(".pill button");
+  pillBtns.forEach((b) => b.addEventListener("click", () => {
+    factor = b.dataset.factor as Factor;
+    pillBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+    renderFit();
+  }));
+
   const render = (t: Run) => {
-    renderFit(t.fit_by_age);
+    current = t;
+    renderFit();
     renderTraining(t);
   };
-  const select = document.getElementById("model") as HTMLSelectElement;
-  select.innerHTML = runs.map((t, i) => `<option value="${i}">${t.model ?? "CrossEnt"}</option>`).join("");
-  // Same model as chosen on the other tabs, if it is here
-  const chosen = localStorage.getItem("vitacast-model");
-  const idx = runs.findIndex((t) => t.model_id === chosen);
-  select.value = String(Math.max(idx, 0));
-  select.addEventListener("change", () => {
-    localStorage.setItem("vitacast-model", runs[+select.value].model_id);
-    render(runs[+select.value]);
-  });
-  render(runs[+select.value]);
+  // Family and setting (lib/models.ts); the same model as chosen on the other tabs, if it is here
+  const byId = (id: string) => runs.find((t) => t.model_id === id)!;
+  const startId = modelPicker(document.getElementById("model") as HTMLSelectElement, runs.map((t) => t.model_id),
+    (id) => render(byId(id)));
+  render(byId(startId));
 </script>
 
 <style>
+  .pill { display: inline-flex; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
+  .pill button {
+    font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
+    background: #fff; color: #13294d; cursor: pointer;
+  }
+  .pill button:hover { background: #eef1f6; }
+  .pill button[aria-pressed="true"] { background: #13294d; color: #fff; }
   .picker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .picker label { font-weight: 600; color: #13294d; }
   select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 300px; }

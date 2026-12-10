@@ -9,7 +9,9 @@ export type Model = { id: string; label: string; data: Data };
 
 const files = import.meta.glob<Data>("../data/predictor*.json", { eager: true, import: "default" });
 // Max-entropy temperature from the label ("... T=0.01)"); the standard network has T = 0
-const temperature = (label: string) => +(label.match(/T=([\d.e-]+)/)?.[1] ?? 0);
+// Regu (regularised, "λ=...") after them, by lambda
+const temperature = (label: string) => label.startsWith("Both") ? 2e6 : label.startsWith("Regu")
+  ? 1e6 + +(label.match(/λ=([\d.e-]+)/)?.[1] ?? 0) : +(label.match(/T=([\d.e-]+)/)?.[1] ?? 0);
 export const MODELS: Model[] = Object.values(files)
   .map((d) => ({ id: d.model_id ?? "standard", label: d.model_label ?? "CrossEnt", data: d }))
   .sort((a, b) => temperature(a.label) - temperature(b.label));  // standard first, then by increasing T
@@ -20,14 +22,73 @@ export function chosenModel(): Model {
   return MODELS.find((m) => m.id === id) ?? MODELS[0];
 }
 
-/** Fill a <select> with the models; calls onChange(model) when the user picks another. */
-export function modelSelect(el: HTMLSelectElement, onChange: (m: Model) => void): Model {
-  el.innerHTML = MODELS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("");
-  const current = chosenModel();
-  el.value = current.id;
-  el.addEventListener("change", () => {
-    localStorage.setItem(KEY, el.value);
-    onChange(MODELS.find((m) => m.id === el.value)!);
+// ---- Model families. Only one setting per family is meant for use (CHOSEN); the others exist to
+// draw the T- and λ-curves on Compare. The picker: a family box, and next to it a box with the
+// family's settings (the chosen one marked and picked by default).
+export const FAMILIES = [
+  { key: "crossent", label: "CrossEnt", match: (id: string) => id === "standard" },
+  { key: "maxent", label: "MaxEnt", match: (id: string) => id === "maxent" || id.startsWith("maxent_") },
+  { key: "regu", label: "Regularized", match: (id: string) => id.startsWith("regu_") },
+  { key: "both", label: "MaxEnt+Regu", match: (id: string) => id.startsWith("both_") },
+];
+// The family we recommend: marked "(best)" in the model boxes
+export const BEST_FAMILY = "both";
+export const CHOSEN: Record<string, string> = { maxent: "maxent_0.01", regu: "regu_0.03", both: "both_0.01_0.03" };
+export const isChosen = (id: string) => Object.values(CHOSEN).includes(id);
+const familyOf = (id: string) => FAMILIES.find((f) => f.match(id)) ?? FAMILIES[0];
+// The setting from the id: maxent = T 0.1, maxent_<T>, regu_<λ>, both_<T>_<λ>
+const setting = (id: string): { text: string; sort: number } => {
+  if (id === "maxent") return { text: "T = 0.1", sort: 0.1 };
+  const [kind, a, b] = id.split("_");
+  if (kind === "maxent") return { text: `T = ${a}`, sort: +a };
+  if (kind === "regu") return b === "age" ? { text: `λ = ${a}, age too`, sort: +a + 1e-9 }
+    : b === "curv" ? { text: `λ = ${a}, curvature`, sort: +a + 2e-9 } : { text: `λ = ${a}`, sort: +a };
+  if (kind === "both") return { text: `T = ${a}, λ = ${b}`, sort: +a * 1e3 + +b };
+  return { text: "", sort: 0 };
+};
+
+/** Two boxes: family (`first`) and its setting (a box added right after it, hidden for CrossEnt).
+ *  ids: the model ids this page has. Remembers the choice across tabs; calls onChange(id).
+ *  chosenMark: the word after the chosen setting ("chosen"; Forecast says "best"). */
+export function modelPicker(first: HTMLSelectElement, ids: string[], onChange: (id: string) => void,
+                            chosenMark = "chosen"): string {
+  const second = document.createElement("select");
+  second.className = first.className;
+  // Astro scopes a page's styles with data-astro-cid-* attributes: copy them, so the page's
+  // select style applies to this script-made box too
+  for (const a of Array.from(first.attributes))
+    if (a.name.startsWith("data-astro-cid")) second.setAttribute(a.name, a.value);
+  second.setAttribute("aria-label", "Setting");
+  second.style.minWidth = "160px";
+  first.insertAdjacentElement("afterend", second);
+  first.style.minWidth = "160px";
+  const fams = FAMILIES.filter((f) => ids.some(f.match));
+  first.innerHTML = fams.map((f) => `<option value="${f.key}">${f.label}${f.key === BEST_FAMILY ? " (best)" : ""}</option>`).join("");
+  const fill = (key: string) => {
+    const f = FAMILIES.find((x) => x.key === key)!;
+    const opts = ids.filter(f.match).sort((a, b) => setting(a).sort - setting(b).sort);
+    second.innerHTML = opts.map((id) => `<option value="${id}">${setting(id).text}${id === CHOSEN[key] ? ` (${chosenMark})` : ""}</option>`).join("");
+    second.hidden = key === "crossent";
+    return opts;
+  };
+  const pick = (id: string) => { localStorage.setItem(KEY, id); onChange(id); };
+  const stored = localStorage.getItem(KEY);
+  const start = stored && ids.includes(stored) ? stored : ids.includes("standard") ? "standard" : ids[0];
+  first.value = familyOf(start).key;
+  fill(first.value);
+  second.value = start;
+  first.addEventListener("change", () => {
+    const opts = fill(first.value);
+    const id = opts.includes(CHOSEN[first.value]) ? CHOSEN[first.value] : opts[0];
+    second.value = id;
+    pick(id);
   });
-  return current;
+  second.addEventListener("change", () => pick(second.value));
+  return start;
+}
+
+/** A <select> (plus its setting box) for the predictor models; calls onChange(model). */
+export function modelSelect(el: HTMLSelectElement, onChange: (m: Model) => void, chosenMark = "chosen"): Model {
+  const id = modelPicker(el, MODELS.map((m) => m.id), (id) => onChange(MODELS.find((m) => m.id === id)!), chosenMark);
+  return MODELS.find((m) => m.id === id)!;
 }

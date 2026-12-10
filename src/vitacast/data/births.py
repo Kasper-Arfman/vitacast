@@ -3,7 +3,7 @@
 Sources (downloaded to data/raw, see download()):
   CDC/NCHS  US births 1909-2018, crude birth rate, general fertility rate
             https://data.cdc.gov/api/views/e6fc-ccez/rows.csv
-  UN WPP    World Population Prospects 2024, demographic indicators (medium variant):
+  UNWPP     World Population Prospects 2024, demographic indicators (medium variant):
             births (thousands), crude birth rate, total fertility rate, every location, 1950-2100
 
 Use: the number of people born in a year is the starting size of that cohort. With the
@@ -35,7 +35,7 @@ def download() -> None:
 
 
 def un_births(last_year: int = 2023) -> pd.DataFrame:
-    """UN WPP per location and year: iso3, location, year, births (people), cbr, tfr."""
+    """UNWPP per location and year: iso3, location, year, births (people), cbr, tfr."""
     download()
     d = pd.read_csv(WPP_PATH, usecols=["ISO3_code", "Location", "Time", "Births", "CBR", "TFR"],
                     low_memory=False)
@@ -53,7 +53,7 @@ def us_births(last_year: int = 2023) -> pd.DataFrame:
                                                 "Crude Birth Rate": "cbr"})[["year", "births", "cbr"]]
     cdc["source"] = "CDC"
     un = un_births(last_year).query("iso3 == 'USA'")[["year", "births", "cbr", "tfr"]]
-    later = un[un["year"] > cdc["year"].max()].assign(source="UN WPP 2024")
+    later = un[un["year"] > cdc["year"].max()].assign(source="UNWPP 2024")
     out = pd.concat([cdc, later], ignore_index=True).merge(un[["year", "tfr"]], on="year", how="left",
                                                            suffixes=("_drop", ""))
     return out[["year", "births", "cbr", "tfr", "source"]].sort_values("year").reset_index(drop=True)

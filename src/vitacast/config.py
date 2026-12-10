@@ -24,6 +24,11 @@ DISK_BUDGET_GB = float(os.environ.get("VITACAST_DISK_BUDGET_GB", "10"))
 
 RANDOM_SEED = 42
 
+# Random points (entropy and input-influence terms, and their measurement) are drawn over each
+# input's range in the training data, widened to cover these ranges (raw input units): the
+# forecast region, so the MaxEnt/Regu terms also decide there. birth_decade = birth year / 10.
+RANDOM_POINT_RANGES = {"birth_decade": (195.0, 205.0)}  # born 1950-2050
+
 # Website: Python writes small aggregate JSON files here; Astro reads them at build time.
 # Everything under web/ ends up PUBLIC. The only row-level export is the curated table in
 # vitacast.dataset (web/public/vitacast/files/participants.parquet).

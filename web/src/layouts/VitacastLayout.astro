@@ -6,13 +6,13 @@ const { title } = Astro.props;
 // Tab order (TODO.md). A tab with `sub` links to its first sub-tab and shows the others below.
 type Tab = { href: string; label: string; sub?: { href: string; label: string }[] };
 const tabs: Tab[] = [
+  { href: "/vitacast/", label: "Guide" },
   { href: "/vitacast/explore/", label: "Data" },
   { href: "/vitacast/model/", label: "Models" },
-  { href: "/vitacast/pretraining/", label: "Training", sub: [
+  { href: "/vitacast/training/", label: "Training", sub: [
     { href: "/vitacast/pretraining/", label: "Pre-training" },
     { href: "/vitacast/training/", label: "Training" },
   ] },
-  { href: "/vitacast/fit/", label: "Fit" },
   { href: "/vitacast/validation/", label: "Validation" },
   { href: "/vitacast/compare/", label: "Compare models" },
   { href: "/vitacast/forecast/", label: "Forecast", sub: [
@@ -34,8 +34,10 @@ const current = tabs.find((t) => t.sub && isActive(t));
   </head>
   <body>
     <header>
-      <h1><a href="/vitacast/">vitacast</a></h1>
-      <p class="tagline">Modelling life expectancy from public health data</p>
+      <div class="brand">
+        <h1><a href="/vitacast/">VitaCast</a></h1>
+        <p class="tagline">AI-Powered Life Expectancy Forecasting</p>
+      </div>
       <nav class="tabs">
         {tabs.map((t) => (
           <a href={t.href} class:list={{ active: isActive(t) }}>{t.label}</a>
@@ -68,8 +70,13 @@ const current = tabs.find((t) => t.sub && isActive(t));
     color: #1a1a1a;
   }
   h1 { margin: 0; }
+  /* ## headers sit directly on the text below them */
+  h2 { margin-bottom: 0; }
+  h2 + * { margin-top: 0; }
   h1 a { color: var(--navy); text-decoration: none; }
-  .tagline { margin: 0 0 20px; color: var(--muted); }
+  /* title and subtitle on one line */
+  .brand { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 20px; }
+  .tagline { margin: 0; color: var(--muted); }
   .tabs { display: flex; gap: 4px; border-bottom: 1.5px solid var(--navy); margin-bottom: 30px; }
   .tabs a {
     padding: 6px 16px;

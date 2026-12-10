@@ -1,0 +1,18 @@
+---
+// Page text from web/src/content/<name>.md (see lib/content.ts). class: e.g. "note" for the
+// small grey notes under charts.
+import { md, type Values } from "../lib/content";
+interface Props { name: string; values?: Values; class?: string }
+const { name, values = {}, class: cls } = Astro.props;
+const html = await md(name, values);
+---
+
+<div class:list={["md", cls]} set:html={html} />
+
+<style>
+  /* the first and last paragraph: no extra space around the block */
+  .md :global(> :first-child) { margin-top: 0; }
+  .md :global(> :last-child) { margin-bottom: 0; }
+  .md.note { margin: 1em 0; }
+  .md.note :global(p) { margin: 0.5em 0; }
+</style>

@@ -1,0 +1,37 @@
+---
+// One dataset's documentation card: what it is, what one row is, and its columns.
+import type { DatasetDoc } from "../lib/datasets";
+
+interface Props { doc: DatasetDoc; [attr: string]: unknown }
+const { doc: d, class: cls, ...attrs } = Astro.props;
+---
+
+<div class:list={["card", "dataset-card", cls]} {...attrs}>
+  <h3>{d.name} <code class="file">{d.file}</code></h3>
+  <p>{d.what}</p>
+  <p class="note"><b>One row =</b> {d.grain} · {d.size}</p>
+  <details>
+    <summary>Columns ({d.columns.length})</summary>
+    <table class="schema">
+      <thead><tr><th>Column</th><th>Type</th><th>Meaning</th></tr></thead>
+      <tbody>
+        {d.columns.map(([c, type, meaning]) => (
+          <tr><td><code>{c}</code></td><td>{type}</td><td>{meaning}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </details>
+</div>
+
+<style>
+  .dataset-card[hidden] { display: none; }
+  h3 { margin: 0 0 6px; color: var(--navy); }
+  .file { font-size: 0.75em; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  p { margin: 6px 0; }
+  summary { cursor: pointer; font-weight: 600; color: var(--navy); font-size: 0.9em; margin-top: 4px; }
+  .schema { border-collapse: collapse; font-size: 0.88em; width: 100%; margin-top: 8px; }
+  .schema th { text-align: left; background: #eef1f6; color: var(--navy); padding: 4px 10px; }
+  .schema td { padding: 4px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+  .schema td:first-child { white-space: nowrap; }
+  .schema td:nth-child(2) { color: var(--muted); white-space: nowrap; }
+</style>

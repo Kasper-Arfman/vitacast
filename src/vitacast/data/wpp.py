@@ -69,7 +69,17 @@ def build() -> pd.DataFrame:
     return df
 
 
-def load() -> pd.DataFrame:
+def load(years: list[int] | None = None, columns: list[str] | None = None,
+         countries_only: bool = False, iso3: str | None = None) -> pd.DataFrame:
+    """The life tables; optionally only some years / columns / countries (read straight from
+    the Parquet file, so the rest never takes memory)."""
     if not PROCESSED.exists():
-        return build()
-    return pd.read_parquet(PROCESSED)
+        build()
+    filters = []
+    if years is not None:
+        filters.append(("year", "in", [int(y) for y in years]))
+    if countries_only:
+        filters.append(("loc_type", "==", "Country/Area"))
+    if iso3 is not None:
+        filters.append(("iso3", "==", iso3))
+    return pd.read_parquet(PROCESSED, columns=columns, filters=filters or None)

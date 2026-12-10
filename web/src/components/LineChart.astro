@@ -2,7 +2,7 @@
 // Line chart rendered to static SVG at build time.
 interface Props {
   x: number[];
-  // Site convention: data solid, model fits dashed, the UN tables (reference) dash-dot
+  // Site convention: data solid, model fits dashed, the UNWPP tables (reference) dash-dot
   lines: { label: string; y: number[]; color: string; dashed?: boolean; dashdot?: boolean }[];
   title?: string;
   xLabel?: string;

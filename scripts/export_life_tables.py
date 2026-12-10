@@ -1,4 +1,4 @@
-"""Step 4a: UN WPP life tables -> compact table for the website's Explore tab.
+"""Step 4a: UNWPP life tables -> compact table for the website's Explore tab.
 
 One row per (location, year, sex): life expectancy at a few ages and the infant death probability.
 The full single-age tables (8 million rows) stay local in data/processed/wpp_life_tables.parquet.
@@ -44,13 +44,17 @@ def export_us(df: pd.DataFrame) -> None:
     us = df[df["iso3"] == "USA"]
     years = sorted(us["year"].unique().tolist())
     out = {"source": "UN World Population Prospects 2024", "years": years, "ages": list(range(0, 101)),
-           "population": {}}
+           "population": {}, "qx": {}}
     for sex in ("Female", "Male"):
         s = us[us["sex"] == sex]
         ex = s.pivot_table(index="year", columns="age", values="ex", observed=True)
         out[sex] = (ex.to_numpy() + ex.columns.to_numpy()[None, :]).round(2).tolist()
         pop = s.pivot_table(index="year", columns="age", values="exposure", observed=True)
         out["population"][sex] = (pop.to_numpy() / 1000).round(1).tolist()  # thousands
+        # Probability of dying before the next birthday (age 100 = 100+: 1), for the spread of
+        # the age at death on the Validation page
+        qx = s.pivot_table(index="year", columns="age", values="qx", observed=True)
+        out["qx"][sex] = qx.to_numpy().round(5).tolist()
     write_json("un_us_life_expectancy", out)
 
 

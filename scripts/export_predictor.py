@@ -136,7 +136,8 @@ def export_network(key: str, nn_model, train: pd.DataFrame, models: dict) -> Non
         "age_center": 60.0, "age_scale": 20.0,  # network age input = (age - 60) / 20
         "base_logit": to_list(nn_model.net.base),
         "layers": weights,
-        "life_table_hazard": np.round(models["Life table (age only)"].hazards(train.iloc[:1])[0], 7).tolist(),
+        **({"life_table_hazard": np.round(models["Life table (age only)"].hazards(train.iloc[:1])[0], 7).tolist()}
+           if "Life table (age only)" in models else {}),
         "pooled_hazard": pooled_hazard(nn_model, train, models),
         "sex_counts": [sex_counts.get(0, 0), sex_counts.get(1, 0)],  # [women, men]
         "income_deciles": deciles,

@@ -16,7 +16,7 @@ def main() -> None:
     us = births.us_births()
     out = {
         "meta": {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                 "sources": {"CDC": births.CDC_URL, "UN WPP 2024": births.WPP_URL}},
+                 "sources": {"CDC": births.CDC_URL, "UNWPP 2024": births.WPP_URL}},
         "year": us["year"].tolist(),
         "births": us["births"].tolist(),
         "cbr": us["cbr"].round(2).tolist(),

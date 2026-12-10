@@ -72,9 +72,9 @@ def _date(year: pd.Series, month: pd.Series, century: int = 1900) -> pd.Series:
     return y + (m.where(m.between(1, 12), 6.5) - 0.5) / 12
 
 
-def load() -> pd.DataFrame:
-    """One row per NHEFS person with known baseline income: birth, exam and end dates (decimal
-    years), sex, income-to-poverty ratio, and whether they died."""
+def _all() -> pd.DataFrame:
+    """Every NHEFS person: birth, exam and end dates (decimal years), age at the exam, sex,
+    income-to-poverty ratio (NaN = unknown), and whether they died."""
     download()
     v = _fwf("N92vitl.txt", VITAL)
     e = _fwf("DU4233.txt", EXAM)
@@ -84,10 +84,37 @@ def load() -> pd.DataFrame:
     birth = _date(df["NDOBYR"], df["NDOBMO"], century=0)
     exam = _date(df["NEXAMYR"], df["NEXAMMO"])
     end = np.where(died, _date(df["DTDTHYR"], df["DTDTHMO"]), _date(df["DTLKAYR"], df["DTLKAMO"]))
-    out = pd.DataFrame({
+    return pd.DataFrame({
         "birth": birth, "exam": exam, "end": end,
+        "age": pd.to_numeric(df["NEXAMAGE"], errors="coerce"),
         "male": (df["SEXSUBJ"] == "1").astype(int),
         "income_poverty_ratio": (pov.where(pov < 999) / 100).clip(upper=5),
         "died": died.astype(int),
     })
+
+
+def load() -> pd.DataFrame:
+    """One row per NHEFS person with known baseline income: birth, exam and end dates (decimal
+    years), sex, income-to-poverty ratio, and whether they died."""
+    out = _all().drop(columns="age")
     return out.dropna().reset_index(drop=True)
+
+
+AGE_BINS = [18, 30, 40, 50, 60, 70, 80, 200]  # as the NHIS participant table
+AGE_LABELS = ["18-29", "30-39", "40-49", "50-59", "60-69", "70-79", "80+"]
+
+
+def people() -> pd.DataFrame:
+    """Readable one-row-per-person table of every NHEFS person (Data tab), columns like the
+    NHIS participant table. Unknown income stays as NULL; training leaves those out (load)."""
+    d = _all()
+    d = d[d[["birth", "exam", "end", "age"]].notna().all(axis=1)]
+    return pd.DataFrame({
+        "exam_year": np.floor(d["exam"]).astype("int16"),
+        "age": d["age"].astype("int16"),
+        "age_group": pd.cut(d["age"], AGE_BINS, right=False, labels=AGE_LABELS).astype(str),
+        "sex": np.where(d["male"] == 1, "Male", "Female"),
+        "income_poverty_ratio": d["income_poverty_ratio"].astype("float32"),
+        "died": d["died"].astype(bool),
+        "followup_years": (d["end"] - d["exam"]).clip(lower=0).round(2).astype("float32"),
+    }).reset_index(drop=True)

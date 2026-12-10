@@ -26,7 +26,7 @@ a single number.*
   - **MaxEnt** minimises *cross-entropy − T × entropy*. Confidence has to be earned from the
     data, so where data are missing (very old ages, future years, combinations of inputs nobody
     has), the prediction stays wide instead of extrapolating with false certainty.
-- **Validated against outside data.** The models never see the official UN life tables, which
+- **Validated against outside data.** The models never see the official UNWPP life tables, which
   are kept as an independent test. The site also checks the models against each other on a
   held-out test set (accuracy, calibration, entropy, overfitting). It also runs a
   self-consistency check: births × predicted survival should reproduce the deaths actually
@@ -42,7 +42,7 @@ The site is built with Astro. Each tab answers one question:
 | **Models** | How CrossEnt, MaxEnt and the two classical baselines (life table, Cox) work, and how they differ |
 | **Training** | Learning curves, data weighting and how each model was selected |
 | **Fit** | Interactive: does each model reproduce historical death rates? Choose the x-axis, the filters and the datasets |
-| **Validation / Compare** | Test-set scores, calibration, entropy, and the check against the UN life tables |
+| **Validation / Compare** | Test-set scores, calibration, entropy, and the check against the UNWPP life tables |
 | **Forecast** | Your own forecast (above), and life expectancy by calendar year and birth year |
 
 ## How it's built

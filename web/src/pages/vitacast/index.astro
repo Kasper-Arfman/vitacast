@@ -1,31 +1,18 @@
 ---
+// Guide: the first tab. Text: web/src/content/guide/guide.md
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import Md from "../../components/Md.astro";
 ---
 
-<VitacastLayout title="Overview">
-  <p>
-    vitacast estimates life expectancy, as a full probability distribution, from public health
-    survey data. This site grows with the project: every analysis step adds a visual here.
-  </p>
-
-  <div class="card">
-    <h2>Progress</h2>
-    <ul>
-      <li>✅ Project setup</li>
-      <li>✅ NHANES demographics, cycles 1999–2000 and 2017–2018: explore them in the <a href="/vitacast/explore/">Explore</a> tab</li>
-      <li>✅ Linked mortality follow-up (to 2019), harmonised across cycles</li>
-      <li>✅ <a href="/vitacast/explore/">Explore</a>: pivot tables and SQL in the browser</li>
-      <li>✅ <a href="/vitacast/model/">Baseline survival model</a> (Cox: age, sex, income)</li>
-      <li>✅ <a href="/vitacast/model/">Neural survival network</a> (cross-entropy) on the age axis: survival curves and age at death, with birth year for trends over time</li>
-      <li>✅ <a href="/vitacast/validation/">Validation</a>: calibration and least-squares error vs a no-skill reference</li>
-      <li>✅ <a href="/vitacast/fit/">Fit</a>: how well each model reproduces the historical death rates it was trained on</li>
-      <li>✅ <a href="/vitacast/forecast/">Forecast</a>: age at death from birth year, plus optional sex and income; the network runs in your browser</li>
-      <li>✅ <a href="/vitacast/trends/">Trends</a>: how life expectancy changes over the years, learned from the NHANES and NHIS surveys and tested against the official UN life tables</li>
-      <li>⏳ More features + missing data</li>
-    </ul>
-  </div>
-
-  <p class="note">
-    Estimates are statistical, for people with similar characteristics. They are not medical advice.
-  </p>
+<VitacastLayout title="Guide">
+  <Md name="guide/guide" class="guide" />
 </VitacastLayout>
+
+<style>
+  .guide { max-width: 720px; }
+  .guide :global(h2) { color: #13294d; margin: 28px 0 0; font-size: 1.3em; }
+  .guide :global(h2:first-child) { margin-top: 0; }
+  .guide :global(ul), .guide :global(ol) { padding-left: 22px; }
+  .guide :global(li) { margin-bottom: 4px; }
+  .guide :global(strong) { color: #13294d; }
+</style>

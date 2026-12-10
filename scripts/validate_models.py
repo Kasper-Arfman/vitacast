@@ -21,11 +21,11 @@ def main() -> None:
     _, test, models, _ = fit_models()
     months = test[model.FOLLOWUP].to_numpy().astype(float)
     died = test[model.EVENT].to_numpy().astype(int)
-    entry = test[model.ENTRY].to_numpy()
 
     out = {"calibration_years": CALIBRATION_YEARS, "brier_years": BRIER_YEARS, "models": []}
     for name, mdl in models.items():
-        s = model.followup_survival(mdl.hazards(test), entry)
+        s = np.concatenate([model.followup_survival(mdl.hazards(c), c[model.ENTRY].to_numpy())
+                            for c in validation.chunks(test)])
         brier = validation.brier_scores(s, months, died, BRIER_YEARS)
         ibs = validation.integrated_brier(brier)
         cal = {y: validation.calibration(s, months, died, y) for y in CALIBRATION_YEARS}

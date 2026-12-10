@@ -1,19 +1,20 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import Md from "../../components/Md.astro";
 import { TABLES } from "../../lib/exploreTables";
+import DatasetCard from "../../components/DatasetCard.astro";
+import { DATASETS } from "../../lib/datasets";
+const doc = (file: string) => DATASETS.find((d) => d.file === file)!;
 ---
 
 <VitacastLayout title="Explore">
-  <p>
-    Query the data directly in your browser (DuckDB-WASM). Pick a table, rows, columns and a
-    measure, or edit the SQL yourself. Tables: {TABLES.map((t, i) => (
-      <>{i > 0 && ", "}<code>{t.id}</code></>
-    ))}.
-  </p>
+  <Md name="data/intro" />  <!-- text: web/src/content/data/intro.md -->
+
+  {TABLES.map((t, i) => <DatasetCard doc={doc(t.file)} class="dataset-desc" data-table={t.id} hidden={i > 0} />)}
 
   <div class="card">
     <div class="controls">
-      <label>Table
+      <label>Dataset
         <select id="table">
           {TABLES.map((t) => <option value={t.id}>{t.label}</option>)}
         </select>
@@ -26,25 +27,32 @@ import { TABLES } from "../../lib/exploreTables";
       <label>Measure <select id="measure"></select></label>
     </div>
 
-    <textarea id="sql" rows="6" spellcheck="false"></textarea>
+    <div class="sql-editor">
+      <pre id="sql-highlight" aria-hidden="true"></pre>
+      <textarea id="sql" rows="1" wrap="off" spellcheck="false" aria-label="SQL query"></textarea>
+    </div>
     <div class="actions">
       <button id="run" disabled>Loading database…</button>
       <span id="status" class="note"></span>
+      <div class="pill" role="group" aria-label="Show result as">
+        <button type="button" data-view="graph" aria-pressed="true">Graph</button>
+        <button type="button" data-view="table" aria-pressed="false">Table</button>
+      </div>
     </div>
     <div id="chart" class="chart"></div>
-    <div id="result" class="result"></div>
+    <div id="table-view" hidden>
+      <p id="table-ylabel" class="ylabel"></p>
+      <div id="result" class="result"></div>
+    </div>
   </div>
 
-  <details class="note">
-    <summary>Columns</summary>
-    {TABLES.map((t) => <p><b><code>{t.id}</code></b>: {t.description}</p>)}
-  </details>
 </VitacastLayout>
 
 <script>
   import * as duckdb from "@duckdb/duckdb-wasm";
   import { groupedBarChart, esc } from "../../lib/barchart";
   import { TABLES, type ExploreTable } from "../../lib/exploreTables";
+  import { highlightSql } from "../../lib/sqlHighlight";
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const tableSel = $<HTMLSelectElement>("table");
@@ -54,12 +62,41 @@ import { TABLES } from "../../lib/exploreTables";
   const filter = $<HTMLSelectElement>("filter");
   const filterWrap = $<HTMLLabelElement>("filter-wrap");
   const sqlBox = $<HTMLTextAreaElement>("sql");
+  const sqlHighlight = $("sql-highlight");
+  // Keep the coloured copy behind the textarea in step with its text and scroll position.
+  const syncHighlight = () => {
+    sqlHighlight.innerHTML = highlightSql(sqlBox.value);
+    sqlHighlight.scrollLeft = sqlBox.scrollLeft;
+    sqlHighlight.scrollTop = sqlBox.scrollTop;
+  };
+  sqlBox.addEventListener("input", syncHighlight);
+  sqlBox.addEventListener("scroll", syncHighlight);
   const runBtn = $<HTMLButtonElement>("run");
   const status = $("status");
   const result = $("result");
   const chart = $("chart");
+  const tableView = $("table-view");
+  const tableYLabel = $("table-ylabel");
 
-  const label = (c: string) => `coalesce(${c}::VARCHAR, '(missing)')`;
+  // Graph / Table pill: exactly one of the two outputs is visible.
+  const viewBtns = document.querySelectorAll<HTMLButtonElement>(".pill button");
+  viewBtns.forEach((b) => b.addEventListener("click", () => {
+    viewBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+    chart.hidden = b.dataset.view !== "graph";
+    tableView.hidden = b.dataset.view !== "table";
+  }));
+
+  // Axis labels follow the Rows / Columns / Measure choices, as long as the SQL is the generated one.
+  function axisLabels(firstColumn: string) {
+    const generated = sqlBox.value === buildSql();
+    const c = cols.value && cols.value !== rows.value ? cols.value : "";
+    return {
+      x: generated ? rows.value : firstColumn,
+      y: generated ? measure.selectedOptions[0]?.text ?? "" : "value",
+      series: generated ? c : "",
+    };
+  }
+
   const quote = (v: string) => `'${v.replace(/'/g, "''")}'`;
   const current = (): ExploreTable => TABLES.find((t) => t.id === tableSel.value)!;
   const options = (items: { value: string; text: string }[], selected: string) =>
@@ -67,16 +104,19 @@ import { TABLES } from "../../lib/exploreTables";
 
   function buildSql(): string {
     const t = current(), r = rows.value, c = cols.value, m = measure.value;
-    const where = t.filter && filter.value ? `\nWHERE ${t.filter.column} = ${quote(filter.value)}` : "";
-    if (!c || c === r) {
-      return `SELECT ${label(r)} AS ${r}, ${m} AS value\nFROM ${t.id}${where}\nGROUP BY 1\nORDER BY 1`;
-    }
-    return `PIVOT (SELECT *, ${label(r)} AS ${r}_, ${label(c)} AS ${c}_ FROM ${t.id}${where})\n` +
-      `ON ${c}_\nUSING ${m}\nGROUP BY ${r}_\nORDER BY 1`;
+    const where = t.filter ? ` WHERE ${t.filter.column} = ${quote(filter.value)}` : "";
+    if (!c || c === r) return `SELECT ${r}, ${m} AS value FROM ${t.id}${where} GROUP BY 1 ORDER BY 1`;
+    const from = where ? `(FROM ${t.id}${where})` : t.id;
+    // PIVOT drops NULLs of the ON column, so only columns with NULLs get a "(missing)" label.
+    const on = nullable.has(`${t.id}.${c}`) ? `coalesce(${c}::VARCHAR, '(missing)')` : c;
+    return `PIVOT ${from} ON ${on} USING ${m} GROUP BY ${r} ORDER BY 1`;
   }
+  const nullable = new Set<string>();  // "table.column" for dims that contain NULLs
 
+  // NULL (missing) in the first column shows as "(missing)".
   const toNum = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-  const fmt = (v: unknown) => (v === null || v === undefined ? "" : esc(v));
+  const fmt = (v: unknown, first = false) =>
+    v === null || v === undefined ? (first ? "(missing)" : "") : esc(v);
 
   function render(table: any) {
     const fields: { name: string; numeric: boolean }[] = table.schema.fields.map((f: any) => ({
@@ -84,21 +124,29 @@ import { TABLES } from "../../lib/exploreTables";
       numeric: /^(Int|Uint|Float|Decimal)/.test(String(f.type)),
     }));
     const data = table.toArray();
-    const header = (n: string) => esc(n.replace(/_$/, ""));
+    const header = (n: string) => esc(n);
 
     // Chart: first column = categories, every numeric column after it = one series.
     const [cat, ...rest] = fields;
     const numeric = rest.filter((f) => f.numeric);
-    chart.innerHTML = cat && numeric.length && data.length <= 120
-      ? groupedBarChart(
+    const ax = axisLabels(cat ? header(cat.name) : "");
+    chart.innerHTML = !cat || !numeric.length
+      ? `<p class="note">Nothing to plot: the result needs a category column followed by numeric columns. Switch to Table.</p>`
+      : data.length > 120
+      ? `<p class="note">Too many rows to plot (${data.length}; at most 120). Switch to Table, or group more coarsely.</p>`
+      : groupedBarChart(
           data.map((r: any) => String(r[cat.name] ?? "(missing)")),
-          numeric.map((f) => ({ name: header(f.name), values: data.map((r: any) => toNum(r[f.name])) })))
+          numeric.map((f) => ({ name: header(f.name), values: data.map((r: any) => toNum(r[f.name])) })),
+          { x: ax.x, y: ax.y, series: ax.series });
+
+    tableYLabel.innerHTML = ax.y
+      ? `${esc(ax.y)}<span class="note"> · rows: ${esc(ax.x)}${ax.series ? ` · columns: ${esc(ax.series)}` : ""}</span>`
       : "";
 
     result.innerHTML =
       `<table><thead><tr>${fields.map((f) => `<th>${header(f.name)}</th>`).join("")}</tr></thead>` +
       `<tbody>${data.map((row: any) =>
-        `<tr>${fields.map((f) => `<td>${fmt(row[f.name])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+        `<tr>${fields.map((f, i) => `<td>${fmt(row[f.name], i === 0)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
 
   async function init() {
@@ -116,7 +164,9 @@ import { TABLES } from "../../lib/exploreTables";
       const url = new URL(`/vitacast/files/${t.file}`, location.href).href;
       await db.registerFileURL(t.file, url, duckdb.DuckDBDataProtocol.HTTP, false);
       await conn.query(`CREATE TABLE ${t.id} AS SELECT * FROM '${t.file}'`);
-      counts[t.id] = Number((await conn.query(`SELECT count(*) AS n FROM ${t.id}`)).toArray()[0].n);
+      const n = (await conn.query(`SELECT count(*) AS n, ${t.dims.map((d) => `count(${d}) AS "${d}"`).join(", ")} FROM ${t.id}`)).toArray()[0];
+      counts[t.id] = Number(n.n);
+      t.dims.forEach((d) => { if (Number(n[d]) < counts[t.id]) nullable.add(`${t.id}.${d}`); });
       if (t.filter) {
         const res = await conn.query(`SELECT DISTINCT ${t.filter.column} AS v FROM ${t.id} ORDER BY 1`);
         filterValues[t.id] = res.toArray().map((r: any) => String(r.v));
@@ -132,14 +182,16 @@ import { TABLES } from "../../lib/exploreTables";
       } catch (e) {
         result.innerHTML = "";
         chart.innerHTML = "";
+        tableYLabel.innerHTML = "";
         status.textContent = `Error: ${(e as Error).message}`;
       }
     }
 
-    const rebuild = () => { sqlBox.value = buildSql(); run(); };
+    const rebuild = () => { sqlBox.value = buildSql(); syncHighlight(); run(); };
 
     function selectTable() {
       const t = current();
+      document.querySelectorAll<HTMLElement>(".dataset-desc").forEach((el) => { el.hidden = el.dataset.table !== t.id; });
       const dimOpts = t.dims.map((d) => ({ value: d, text: d }));
       rows.innerHTML = options(dimOpts, t.defaults.rows);
       cols.innerHTML = options([{ value: "", text: "(none)" }, ...dimOpts], t.defaults.cols);
@@ -148,8 +200,8 @@ import { TABLES } from "../../lib/exploreTables";
       filterWrap.hidden = !t.filter;
       if (t.filter) {
         $("filter-label").textContent = t.filter.label;
-        filter.innerHTML = options([{ value: "", text: "(all)" },
-          ...filterValues[t.id].map((v) => ({ value: v, text: v }))], t.filter.default);
+        filter.innerHTML = options(
+          filterValues[t.id].map((v) => ({ value: v, text: v })), t.filter.default);
       }
       rebuild();
     }
@@ -173,11 +225,43 @@ import { TABLES } from "../../lib/exploreTables";
   .controls label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.9em; color: #13294d; }
   .controls label[hidden] { display: none; }
   select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; min-width: 150px; max-width: 280px; }
-  textarea {
-    width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace;
-    font-size: 0.9em; padding: 8px; border: 1px solid #ccc; border-radius: 6px;
+  /* The textarea is transparent text over a <pre> with the same text, coloured. */
+  .sql-editor { position: relative; }
+  .sql-editor textarea, .sql-editor pre {
+    width: 100%; box-sizing: border-box; margin: 0; font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.9em; line-height: 1.5; padding: 8px; border: 1px solid #ccc; border-radius: 6px;
+    white-space: pre; overflow: auto; tab-size: 4;
   }
+  .sql-editor pre {
+    position: absolute; inset: 0; height: 100%; pointer-events: none;
+    border-color: transparent; background: #fafbfc; color: #1a1a1a; scrollbar-width: none;
+  }
+  .sql-editor pre::-webkit-scrollbar { display: none; }
+  .sql-editor textarea {
+    position: relative; display: block; background: transparent; color: transparent;
+    caret-color: #1a1a1a; resize: vertical;
+  }
+  .sql-editor textarea::selection { background: rgba(19, 41, 77, 0.2); }
+  .sql-editor :global(.sql-keyword) { color: #0033b3; font-weight: 600; }
+  .sql-editor :global(.sql-function) { color: #7a3e9d; }
+  .sql-editor :global(.sql-string) { color: #067d17; }
+  .sql-editor :global(.sql-number) { color: #c2410c; }
+  .sql-editor :global(.sql-type) { color: #0f766e; }
+  .sql-editor :global(.sql-operator) { color: #666; }
+  .sql-editor :global(.sql-comment) { color: #8c8c8c; font-style: italic; }
   .actions { display: flex; gap: 12px; align-items: center; margin: 8px 0 16px; }
+  .actions .pill { margin-left: auto; }
+  .pill { display: inline-flex; border: 1px solid var(--navy); border-radius: 999px; overflow: hidden; }
+  .pill button {
+    font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
+    background: #fff; color: var(--navy); cursor: pointer;
+  }
+  .pill button:hover { background: #eef1f6; }
+  .pill button[aria-pressed="true"] { background: var(--navy); color: #fff; }
+  .chart[hidden], #table-view[hidden] { display: none; }
+  .ylabel { font-weight: 600; color: var(--navy); margin: 0 0 6px; }
+  .chart :global(.axis-label) { font-size: 12px; fill: #444; font-weight: 600; }
+  .chart :global(.legend b) { color: #13294d; margin-right: 4px; }
   .result { overflow-x: auto; max-height: 520px; overflow-y: auto; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; margin-bottom: 12px; }
   .chart :global(.tick) { font-size: 12px; fill: #666; }

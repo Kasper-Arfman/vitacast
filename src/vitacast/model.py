@@ -56,18 +56,25 @@ def split(X: pd.DataFrame, test_size: float = 0.2):
     return train_test_split(X, test_size=test_size, random_state=config.RANDOM_SEED, stratify=X[EVENT])
 
 
-def to_bins(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Per person: entry bin, exit bin, died, and whether a censored person survived their exit bin.
+def to_bins(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Per person: entry bin, exit bin, died, and the fraction of the entry and exit bins followed.
 
-    Deaths count in the bin they occurred. A censored person counts as surviving their last
-    bin only if they were followed for at least half of it (actuarial convention).
+    Deaths count in the bin they occurred. Years survived count by the share of the year the
+    person was followed: whole years 1, the first year (from the exam) and, for someone still
+    alive, the last year (to the end of follow-up) a fraction. So every year of age with data
+    holds its survivors as well as its deaths, and the fitted risk is deaths per person-year.
+    (Until 2026-12-08 a partly followed last year counted fully if followed at least half, else
+    not at all: the years around the end of follow-up then held deaths but almost no survivors.)
+    first_w applies only when the entry bin comes before the exit bin; last_w is 0 for deaths.
     """
-    entry_idx = (np.floor(df[ENTRY].to_numpy()) - AGE_MIN).astype(int)
-    exit_age = df[EXIT].to_numpy()
+    entry = df[ENTRY].to_numpy(dtype=float)
+    exit_age = df[EXIT].to_numpy(dtype=float)
+    entry_idx = (np.floor(entry) - AGE_MIN).astype(int)
     exit_idx = np.minimum(np.floor(exit_age) - AGE_MIN, N_BINS - 1).astype(int)
     died = df[EVENT].to_numpy().astype(bool)
-    survived_last = ~died & ((exit_age % 1) >= 0.5)
-    return entry_idx, exit_idx, died, survived_last
+    first_w = np.clip(entry_idx + AGE_MIN + 1 - entry, 0, 1)
+    last_w = np.where(died, 0.0, np.clip(exit_age - np.maximum(entry, exit_idx + AGE_MIN), 0, 1))
+    return entry_idx, exit_idx, died, first_w, last_w
 
 
 # ---------- turning hazards into answers ----------
@@ -115,12 +122,18 @@ def gompertz_fit(train: pd.DataFrame) -> np.ndarray:
     """Hazard per age bin from a Gompertz curve (log-hazard linear in age), fitted to the raw
     death rates (deaths / person-years at each age). Used to start the network, and to extend
     the life table and Cox beyond the oldest observed age."""
-    e, x, died, surv_last = to_bins(train)
-    k = np.arange(N_BINS)[None, :]
-    observed = k >= e[:, None]
-    dead = observed & (k == x[:, None]) & died[:, None]
-    alive = observed & ((k < x[:, None]) | ((k == x[:, None]) & surv_last[:, None]))
-    deaths, exposure = dead.sum(0), (alive | dead).sum(0)
+    e, x, died, first_w, last_w = to_bins(train)
+    # Per age bin: deaths in it, and exposure in it, as the loss counts it (to_bins): whole bins
+    # between entry and exit 1, the entry bin first_w, the exit bin of the living last_w.
+    # Counted from where people enter and leave (no people x ages array: works for millions).
+    deaths = np.bincount(x[died], minlength=N_BINS)[:N_BINS]
+    ok_p = x > e  # bins e .. x-1 survived
+    start = np.bincount(e[ok_p], minlength=N_BINS + 1)[:N_BINS + 1]
+    stop = np.bincount(x[ok_p], minlength=N_BINS + 1)[:N_BINS + 1]
+    exposure = np.cumsum(start - stop)[:N_BINS].astype(float)
+    exposure -= np.bincount(e[ok_p], weights=1 - first_w[ok_p], minlength=N_BINS)[:N_BINS]
+    exposure += np.bincount(x, weights=last_w, minlength=N_BINS)[:N_BINS]
+    exposure += np.bincount(x[died], minlength=N_BINS)[:N_BINS]  # the year of death counts once
     ok = (deaths > 0) & (exposure > 0)
     slope, icept = np.polyfit(AGES[ok], np.log(deaths[ok] / exposure[ok]), 1, w=np.sqrt(deaths[ok]))
     return np.clip(np.exp(icept + slope * AGES), 1e-5, 0.9)

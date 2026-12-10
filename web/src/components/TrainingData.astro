@@ -1,0 +1,18 @@
+---
+import Md from "./Md.astro";
+// The training data table (rows per source, from download to what the network learned from);
+// filled in the browser by lib/trainingReport.ts. Placed by the page: at the top on Pre-training,
+// inside TrainingReport on Training. layout "simple": rows, rows used, person-years, share only.
+const { layout = "full", title = "Training data" } = Astro.props;
+---
+
+<h3>{title}</h3>
+<div id="sources-table" class="sources-table" data-layout={layout}></div>
+{layout !== "simple" && <Md name="training/data-note" class="note" />}
+
+<style>
+  h3 { margin-bottom: 2px; }
+  .sources-table { overflow-x: auto; }
+  .sources-table :global(table) { margin-top: 0; }
+  .sources-table :global(.num) { text-align: right; padding-right: 14px; white-space: nowrap; }
+</style>

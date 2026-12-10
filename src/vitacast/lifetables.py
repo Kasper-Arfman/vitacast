@@ -1,4 +1,4 @@
-"""Official life tables (UN WPP) as cells, in the same form as the NHIS training cells.
+"""Official life tables (UNWPP) as cells, in the same form as the NHIS training cells.
 
 NOT used for training: the networks learn from NHANES and NHIS only, and the UN tables are kept
 strictly for validation (validate_external.py, the age curve on the Pre-training tab): can the
@@ -36,5 +36,5 @@ def cells(iso3: str, years: tuple[int, int], ages=AGES) -> pd.DataFrame:
         "qx": sub["qx"].astype(float),
         "exposure": sub["exposure"].astype(float),        # person-years behind this cell
         "year": sub["year"].astype(int),
-        "source": "UN life tables",
+        "source": "UNWPP",
     }).reset_index(drop=True)

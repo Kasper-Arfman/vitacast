@@ -1,4 +1,4 @@
-"""External validation: compare NHANES-trained models with official (UN WPP) life tables.
+"""External validation: compare NHANES-trained models with official (UNWPP) life tables.
 
 Official life tables are PERIOD tables: the risk at every age measured in one calendar year.
 To compare fairly we build a period table from our model: for calendar year Y, the hazard at

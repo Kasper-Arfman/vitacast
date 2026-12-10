@@ -23,7 +23,6 @@ import train_neural
 import validate_models
 import evaluate_models
 import export_predictor
-import export_fit
 import export_life_tables
 import export_births
 import validate_external
@@ -35,14 +34,13 @@ STEPS = [
     ("0   participant table", dataset.build),  # must run first: all steps read it
     ("0b  NHIS cells", nhis.build_cells),
     ("1   explore table", export_participants.main),
-    ("4a  UN life tables", export_life_tables.main),
+    ("4a  UNWPP life tables", export_life_tables.main),
     ("4c  births per year", export_births.main),
     ("2a  baseline Cox model", train_baseline.main),
     ("2b  neural networks (CrossEnt, MaxEnt)", train_neural.main),
     # As soon as the models exist they go to the website's Predict tab; the slower checks follow.
     ("P1  predictor for website", export_predictor.main),
     ("T   test: browser predictor matches Python", lambda: test_predictor()),
-    ("F   fit to the historical data (Fit tab)", export_fit.main),
     ("3a  validation", validate_models.main),
     ("3b  evaluation (Validation tabs)", evaluate_models.main),
     ("4b  external check vs UN", validate_external.main),

@@ -8,6 +8,17 @@ import numpy as np
 import pandas as pd
 from lifelines import KaplanMeierFitter
 
+from vitacast import model
+
+
+CHUNK = 50_000  # people per chunk: the hazard matrix of a million people does not fit in memory
+
+
+def chunks(df: pd.DataFrame):
+    """df in consecutive pieces of CHUNK rows (concatenated results keep df's order)."""
+    for i in range(0, len(df), CHUNK):
+        yield df.iloc[i:i + CHUNK]
+
 
 def _km(months: np.ndarray, events: np.ndarray) -> KaplanMeierFitter:
     return KaplanMeierFitter().fit(months, events)
@@ -31,6 +42,32 @@ def calibration(surv: np.ndarray, months: np.ndarray, died: np.ndarray, year: in
         out.append({"predicted": round(float(risk[m].mean()), 4),
                     "observed": round(observed, 4), "n": int(m.sum())})
     return out
+
+
+def risk_bins(surv: np.ndarray, months: np.ndarray, died: np.ndarray, year: int,
+              width: float = 0.01, min_people: int = 50) -> list[dict]:
+    """Calibration on linearly spaced risks: people grouped by predicted risk of death within
+    `year` years, in bins of `width` (0-1%, 1-2%, ...). Per bin with at least `min_people`:
+    the mean predicted risk and the share that died (1 - Kaplan-Meier at `year`, so follow-up
+    that ended early counts for as long as it lasted). Calibrated: observed == predicted."""
+    risk = 1 - surv[:, year - 1]
+    b = np.minimum((risk / width).astype(int), int(round(1 / width)) - 1)
+    out = []
+    for k in np.unique(b):
+        m = b == k
+        if m.sum() < min_people:
+            continue
+        S, _ = km_curve(months[m], died[m], np.array([year * 12.0]))
+        out.append({"bin": [round(float(k * width), 4), round(float((k + 1) * width), 4)],
+                    "predicted": round(float(risk[m].mean()), 4),
+                    "observed": round(1 - float(S[0]), 4), "n": int(m.sum())})
+    return out
+
+
+def risk_gap(bins: list[dict]) -> float | None:
+    """Mean |observed - predicted| over the risk bins, weighted by people (lower = better)."""
+    n = sum(b["n"] for b in bins)
+    return round(sum(b["n"] * abs(b["observed"] - b["predicted"]) for b in bins) / n, 4) if n else None
 
 
 def brier_scores(surv: np.ndarray, months: np.ndarray, died: np.ndarray,
@@ -153,3 +190,77 @@ def death_age_entropy(H: np.ndarray, start_age: np.ndarray) -> np.ndarray:
     p = np.concatenate([S_before * h, (S_before[:, -1] * (1 - h[:, -1]))[:, None]], axis=1)
     return -(p * np.log(np.where(p > 0, p, 1.0))).sum(axis=1)
 
+
+# Training tab, "Fit to the data": death rate per year of the training people against one input
+# (x, fine bins), one line per age band; observed (deaths / person-years) and the network's
+# prediction for the same people and years. Data cells with too few person-years are left empty, so
+# where the data is (and is not) shows; the prediction goes on over the whole axis.
+FIT_X = {"income": ("income_poverty_ratio", 1.0, np.arange(0, 5.01, 0.25)),   # ratio to the poverty line
+         "birth_year": ("birth_decade", 10.0, np.arange(1885, 2006, 5))}     # birth year
+FIT_AGE_BANDS = [(18, 40), (40, 60), (60, 80), (80, 100)]
+FIT_MIN_PERSON_YEARS = 500
+
+
+def fit_by_x(mdl, people: pd.DataFrame) -> dict:
+    """people: the training people of the run (every row it was trained on)."""
+    ages = np.asarray(model.AGES)
+    band_of_age = np.full(len(ages), -1)
+    for j, (lo, hi) in enumerate(FIT_AGE_BANDS):
+        band_of_age[(ages >= lo) & (ages < hi)] = j
+    acc = {k: np.zeros((3, len(FIT_AGE_BANDS), len(edges) - 1)) for k, (_, _, edges) in FIT_X.items()}  # py, deaths, predicted
+    for c in chunks(people):
+        H = mdl.hazards(c)
+        entry, exit_ = c[model.ENTRY].to_numpy(), c[model.EXIT].to_numpy()
+        # person-years lived at each age (fractions at the first and last age)
+        E = np.clip(np.minimum(exit_[:, None], ages[None, :] + 1) - np.maximum(entry[:, None], ages[None, :]), 0, 1)
+        died = c[model.EVENT].to_numpy() == 1
+        death_age = np.clip(np.floor(exit_).astype(int) - model.AGE_MIN, 0, len(ages) - 1)
+        D = np.zeros_like(E)
+        D[np.flatnonzero(died), death_age[died]] = 1
+        P = E * H
+        for k, (col, scale, edges) in FIT_X.items():
+            xb = _bin(c[col].to_numpy() * scale, edges)
+            ok = (xb >= 0) & (xb < len(edges) - 1)
+            for j in range(len(FIT_AGE_BANDS)):
+                cols = band_of_age == j
+                for q, M in enumerate((E, D, P)):
+                    np.add.at(acc[k][q, j], xb[ok], M[ok][:, cols].sum(1))
+        del H, E, D, P
+    out = {}
+    for k, (col, scale, edges) in FIT_X.items():
+        py, d, pr = acc[k]
+        enough = py >= FIT_MIN_PERSON_YEARS
+        centre = (edges[:-1] + edges[1:]) / 2
+        predicted = np.where(enough, pr / np.maximum(py, 1e-9), np.nan)
+        # Beyond the data the network's line goes on: the people of the nearest bin with enough
+        # person-years (same ages, weighted as there), moved to this bin's value of the input
+        xb_all = _bin(people[col].to_numpy() * scale, edges)
+        for j in range(len(FIT_AGE_BANDS)):
+            have = np.flatnonzero(enough[j])
+            if not len(have):
+                continue
+            cols = band_of_age == j
+            for b in np.flatnonzero(~enough[j]):
+                s = have[np.abs(have - b).argmin()]
+                c = people[xb_all == s].copy()
+                c[col] = c[col] + (centre[b] - centre[s]) / scale
+                num = den = 0.0
+                for cc in chunks(c):
+                    E = np.clip(np.minimum(cc[model.EXIT].to_numpy()[:, None], ages[None, :] + 1)
+                                - np.maximum(cc[model.ENTRY].to_numpy()[:, None], ages[None, :]), 0, 1)[:, cols]
+                    num += float((E * mdl.hazards(cc)[:, cols]).sum())
+                    den += float(E.sum())
+                predicted[j, b] = num / den if den > 0 else np.nan
+        rate = lambda v: [[round(float(x), 6) if e else None for x, e in zip(row, en)] for row, en in zip(v / np.maximum(py, 1e-9), enough)]
+        out[k] = {"x": [round(float(x), 3) for x in centre],
+                  "bands": [f"{lo}–{hi - 1}" for lo, hi in FIT_AGE_BANDS],
+                  "observed": rate(d),
+                  "predicted": [[None if not np.isfinite(x) else round(float(x), 6) for x in row] for row in predicted],
+                  "person_years": [[round(float(x)) for x in row] for row in py]}
+    return out
+
+
+def _bin(v: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    """Bin index of each value (-1 or len(edges)-1: outside); the last bin includes its upper edge."""
+    xb = np.digitize(v, edges) - 1
+    return np.where(v == edges[-1], len(edges) - 2, xb)

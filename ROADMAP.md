@@ -28,7 +28,7 @@ Original draft: [TODO.md](TODO.md).
 ## Phase 4 — Scale NHANES
 - [ ] More cycles, more features, missing-data strategy
 
-## Phase 4a — World life tables (UN WPP 2024)
+## Phase 4a — World life tables (UNWPP 2024)
 - [x] Download single-age life tables 1950-2023 by location & sex (~400 MB raw, 167 MB Parquet)
 - [x] `region` column on participants (WPP spelling; NHANES = United States of America)
 - [x] Explore: second table `life_expectancy` (553 locations), location filter
