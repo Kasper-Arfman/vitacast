@@ -1,0 +1,8 @@
+// Cloudflare Workers deploy (npx wrangler deploy): the static site built by `npm run build`.
+{
+  "name": "vitacast",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}
