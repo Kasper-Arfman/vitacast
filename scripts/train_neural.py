@@ -59,8 +59,12 @@ PRETRAINED = {
 # confidence must be paid for by the data, everywhere in the input space.
 MAXENT_T = 0.1
 MAXENT_EXTRA_T = (1, 0.3, 0.03, 0.01, 0.001)  # more maximum-entropy networks, to compare values of T
-REGU_LAMBDAS = (0.001, 0.01, 0.03, 0.1, 0.3, 1, 3, 10)       # regularised networks (Regu): each input pulled towards no influence
-BOTH = tuple((T, 0.03) for T in (0.001, 0.01, 0.03, 0.1, 0.3, 1))  # (T, lambda): MaxEnt and Regu together, the T-curve at lambda 0.03
+# Regularised networks (Regu): cross-entropy + lambda x curvature (neural.input_curvature): the bends
+# of the risk in every input and in age are pulled flat, straight lines cost nothing (so trends are
+# extended in straight lines). The slope penalty (input influence) is no longer used for Regu.
+REGU_LAMBDAS = (0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1, 10, 100)
+REGU_CHOSEN = 0.3  # the lambda picked on the lambda-curve (Compare); the T-curve is drawn at it
+BOTH = tuple((T, REGU_CHOSEN) for T in (0.001, 0.01, 0.03, 0.1, 0.3, 1))  # (T, lambda): MaxEnt and Regu (curvature) together
 MAXENT_POINTS = 4096        # ~20% extra work per epoch next to the ~21,000 training people
 PATIENCE = 100              # epochs without improvement of the training loss before stopping (learning rate: neural.NeuralSurvival.LR_*)
 NETWORKS = {  # id: (label, T, starting point); "maxent" keeps its id so its cached network stays valid
@@ -68,14 +72,10 @@ NETWORKS = {  # id: (label, T, starting point); "maxent" keeps its id so its cac
     "standard": ("CrossEnt", 0.0, "age_only"),
     "maxent": (f"MaxEnt (T={MAXENT_T:g})", MAXENT_T, "age_only"),
     **{f"maxent_{T:g}": (f"MaxEnt (T={T:g})", T, "age_only") for T in MAXENT_EXTRA_T},
-    # Regu = cross-entropy + lambda x input influence (neural.input_influence): regularised fit
-    **{f"regu_{lam:g}": (f"Regu (λ={lam:g})", 0.0, "age_only", lam) for lam in REGU_LAMBDAS},
-    # Both = cross-entropy - T x entropy + lambda x input influence
-    **{f"both_{T:g}_{lam:g}": (f"Both (T={T:g}, λ={lam:g})", T, "age_only", lam) for T, lam in BOTH},
-    # Regu with age pulled too (its slope, like the other inputs): the age curve is not left free
-    "regu_0.03_age": ("Regu+age (λ=0.03)", 0.0, "age_only", 0.03, True),
-    # Regu on curvature: the bends of every input and of age are pulled, not the slopes
-    "regu_0.03_curv": ("Regu-curv (λ=0.03)", 0.0, "age_only", 0.03, False, True),
+    # Regu = cross-entropy + lambda x curvature (neural.input_curvature): regularised fit
+    **{f"regu_{lam:g}": (f"Regu (λ={lam:g})", 0.0, "age_only", lam, False, True) for lam in REGU_LAMBDAS},
+    # Both = cross-entropy - T x entropy + lambda x curvature
+    **{f"both_{T:g}_{lam:g}": (f"Both (T={T:g}, λ={lam:g})", T, "age_only", lam, False, True) for T, lam in BOTH},
 }
 EXAMPLES = [{"age": a, "sex": s} for a in (20, 40, 60, 80) for s in ("Female", "Male")]
 
@@ -228,7 +228,7 @@ def _fit_models():
         NETS[key] = models[label] = get(key, label, feats, T, start, MAX_MINUTES, regu[0] if regu else 0.0,
                                         len(regu) > 1 and regu[1], len(regu) > 2 and regu[2])
         if new:
-            publish(key, NETS[key], train, models)
+            publish(key, NETS[key], train, test, models)
     return train, test, models, NETS["standard"]
 
 
@@ -274,13 +274,13 @@ def store(key: str, net, label: str, settings: dict, **extra) -> None:
          "trained_at": time.strftime("%Y-%m-%d %H:%M"), **extra}, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def publish(key: str, net, train: pd.DataFrame, models: dict) -> None:
+def publish(key: str, net, train: pd.DataFrame, test: pd.DataFrame, models: dict) -> None:
     """Right after a network is trained: its Training page and its Predict-tab file, so the
     website (npm run dev reloads) shows it without waiting for the other networks."""
     sys.modules.setdefault("train_neural", sys.modules[__name__])  # run as a script: share LABELS etc.
     import export_predictor
     export_training(train, net, "training" if key == "standard" else f"training_{key}",
-                    key, NETWORKS[key][0], extra={"fit_by_group": fit_by_group(net, train), "fit_by_x": validation.fit_by_x(net, train)},
+                    key, NETWORKS[key][0], extra=fit_charts(net, train, test),
                     extra_sources=unused_sources(net))
     export_predictor.export_network(key, net, train, models)
     PUBLISHED.add(key)
@@ -381,7 +381,7 @@ def main() -> None:
         if key in PUBLISHED or (config.WEB_DATA_DIR / f"{file}.json").exists():
             continue
         export_training(train, net, file,
-                        key, NETWORKS[key][0], extra={"fit_by_group": fit_by_group(net, train), "fit_by_x": validation.fit_by_x(net, train)},
+                        key, NETWORKS[key][0], extra=fit_charts(net, train, test),
                     extra_sources=unused_sources(net))
     for key, net in PRE.items():  # only if retrained now: its page shows the data it learned from
         if should_retrain(key):
@@ -437,11 +437,20 @@ BIRTH_GROUPS = [(f"{y}-{y + 19}", y, y + 20) for y in range(1880, 2020, 20)]
 MIN_EXPOSURE = 100  # person-years: ages with less are left out of a group's curves (too noisy)
 
 
+def fit_charts(net, train: pd.DataFrame, test: pd.DataFrame) -> dict:
+    """The "Fit to the data" charts (Training tab, Validation > Fit) of the training people, and
+    the same for the test people (Validation > Prediction)."""
+    return {"fit_by_group": fit_by_group(net, train), "fit_by_x": validation.fit_by_x(net, train),
+            "fit_by_group_test": fit_by_group(net, test), "fit_by_x_test": validation.fit_by_x(net, test)}
+
+
 def fit_by_group(net, train: pd.DataFrame) -> dict:
     """Fit to the data by income band and by birth cohort: per group and age, the observed death
     rate (deaths / person-years) next to the rate the network predicts for the same people (each
-    person's own predicted risk at every age they were observed, weighted by their time at that
-    age). Beyond the ages with data the network's curve goes on over every age: there it is
+    person's own predicted rate at every age they were observed, weighted by their time at that
+    age). The network gives the probability h of dying within a year of age; as a rate per
+    person-year, comparable with deaths / person-years, that is -ln(1 - h) (about 10% higher at
+    h = 0.2). Beyond the ages with data the network's curve goes on over every age: there it is
     the risk of the people at the nearest age with data (weighted as there), at the other age.
     In chunks, so it works for millions of people."""
     K, chunk = model.N_BINS, 50_000
@@ -460,7 +469,7 @@ def fit_by_group(net, train: pd.DataFrame) -> dict:
         predicted = np.zeros(K)
         for i in range(0, len(g), chunk):
             c = g.iloc[i:i + chunk]
-            predicted += (exposure_of(c)[:, src] * net.hazards(c)).sum(0)
+            predicted += (exposure_of(c)[:, src] * -np.log1p(-np.clip(net.hazards(c), 0, 1 - 1e-9))).sum(0)
         with np.errstate(invalid="ignore", divide="ignore"):
             return {"observed": clean(np.where(ok, deaths / exposure, np.nan)),
                     "predicted": clean(np.where(ok.any(), predicted / exposure[src], np.nan)),
@@ -531,6 +540,7 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
     write_json(file, {
         "model_id": key, "model": label, "trained_at": read_info(key).get("trained_at"), "maxent_T": nn_model.maxent_T,
         "regu_lambda": getattr(nn_model, "regu_lambda", 0.0) or 0.0, "start": nn_model.init_from,
+        "regu_curvature": bool(getattr(nn_model, "regu_curvature", False)),  # penalty on bends, not slopes
         "architecture": (f"{f'inputs {n_in} + ' if n_in else ''}age -> {nn_model.hidden} -> "
                          f"{nn_model.hidden} -> 1 (logit hazard; no built-in age curve)"),
         "features": list(nn_model.features),

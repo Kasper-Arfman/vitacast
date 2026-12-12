@@ -1,18 +1,17 @@
 ---
-label: CrossEnt
+label: 1. Fit
 order: 1
 ---
 
-## Description
-This approach maximizes the probability of observing the data, given the model (maximum likelihood). Hence, we obtain the model that is the least 'surprised' by the data. However, assumptions are not punished (Occam's Razor), so the model may become 'superstitious' (i.e. treat 'accidental data' as a true pattern).
+## 1. Fit - Cross-Entropy model
+The first model simply aims to describe the training data as accurately as possible. Of course, no model can predict with certainty when someone will die, so the best model is the one that is least 'surprised' by what happened. The best fit is thus obtained by maximizing the probability of observing the data, given the model (principle of maximum likelihood).
 
 
-## Minimizes
-In neural networks, the likelihood is measured using cross-entropy,
-`cross-entropy = − log P`,
-where `P` is the probability assigned by the model to the outcome that actually happened.
+**Maximum likelihood**\
+The network outputs `p`; the probability that a person dies within the year. Imagine the model estimates that `p = 10%` for a 90-year-old person, and that our survey includes two 90-year-old participants: one died, one survived. The likelihood of this outcome is `10% × (1 - 10%) = 0.09`. Extending this idea, the likelihood over *all* the data, `P`, is given by the product `P = P₁ × P₂ × …` (where `P_i = p` if the person died, `1 − p` if they survived). A product of millions of numbers below 1 is impractically small, so we take its logarithm, which turns it into a sum: `log(P₁ × P₂ × …) = log P₁ + log P₂ + …`. Maximizing `log(P)` is the same as minimizing `-log(P)`, hence the loss function becomes:
 
+```
+loss = −log P
+```
 
-## Remarks
-- Sharpest where there are many data, and can be overconfident where there are few.
-- Identical to MaxEnt with T = 0.
+Which is known as the **Cross-Entropy**. In practice, the terms `-log Pᵢ` are added up over every year a person was followed, and then averaged over all people. Averaging rather than summing does not change which model fits best.

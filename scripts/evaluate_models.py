@@ -81,6 +81,19 @@ def influence_at(mdl, pts: pd.DataFrame) -> float:
         return float(neural.input_influence(mdl.net, x, binary, f32((0 - mean) / std), f32((1 - mean) / std)))
 
 
+def curvature_at(mdl, pts: pd.DataFrame) -> float:
+    """Curvature (neural.input_curvature, the quantity Regu penalises) at the random points: how
+    strongly the risk bends in age and the inputs; lower = assumes less (straighter)."""
+    f32 = lambda a: torch.as_tensor(np.asarray(a, dtype=np.float32), device=neural.DEVICE)
+    mean, std = np.asarray(mdl.mean, dtype=float), np.asarray(mdl.std, dtype=float)
+    feats = list(getattr(mdl, "features", None) or [])
+    x = f32((pts[feats].to_numpy(dtype=float) - mean) / std) if feats else f32(np.zeros((len(pts), 0)))
+    binary = torch.as_tensor([set(np.unique(pts[f])) <= {0.0, 1.0} for f in feats], device=neural.DEVICE, dtype=torch.bool)
+    mdl.net.eval()
+    with torch.no_grad():
+        return float(neural.input_curvature(mdl.net, x, binary))
+
+
 def score(mdl, name: str) -> dict:
     """One pass over a set of people in batches: the mean cross-entropy (overall, per source)
     and per person the predicted survival 1..21 years after the exam, the PIT value
@@ -149,7 +162,12 @@ def self_consistency(models: dict, deciles: list[float]) -> dict:
     1950-2023). Everyone of age a in year y was born in y - a, so the network gives their yearly
     risk of dying h (averaged over the 10 income deciles: income is unknown). Expected deaths =
     sum over ages and sexes of population x rate, with rate = -log(1 - h) per person-year (as
-    UNWPP's deaths = mx x person-years). (Chance in who dies adds only about +-0.1% to that: left out.)"""
+    UNWPP's deaths = mx x person-years). (Chance in who dies adds only about +-0.1% to that: left out.)
+
+    After the last UNWPP year the population is projected with the network itself (so its line
+    covers every year of the chart): every year each age group moves up one year of age, thinned
+    by the network's risk for its birth year, age and sex; newborns are UNWPP's projected US births
+    (medium variant), 51.2% boys. Migration is left out."""
     years = np.arange(CONSISTENCY_YEARS[0], CONSISTENCY_YEARS[1] + 1)
     pop = wpp.load(iso3="USA", columns=["year", "age", "sex", "mx", "exposure"])
     pop = pop[pop["year"].between(*CONSISTENCY_YEARS)].copy()
@@ -160,15 +178,36 @@ def self_consistency(models: dict, deciles: list[float]) -> dict:
            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "un_deaths": as_list(un_year), "models": {}}
 
-    born = np.arange(int((pop["year"] - pop["age"]).min()), int((pop["year"] - pop["age"]).max()) + 1)
+    last = int(pop["year"].max())  # last year with UNWPP population
+    out["projected_from"] = last
+    born = np.arange(int((pop["year"] - pop["age"]).min()), years[-1] + 1)  # up to the last projected year
     b_i = (pop["year"] - pop["age"] - born[0]).to_numpy()
     a_i, m_i, n_i = pop["age"].to_numpy(), pop["male"].to_numpy(), pop["exposure"].to_numpy(dtype=float)
+    top = int(pop["age"].max())  # the last age group is open (top and older)
+    start = np.zeros((2, top + 1))  # population of the last year, by sex and age
+    end = pop[pop["year"] == last]
+    np.add.at(start, (end["male"].to_numpy(), end["age"].to_numpy()), end["exposure"].to_numpy(dtype=float))
+    born_future = births.us_births(last_year=int(years[-1])).set_index("year")["births"]
+    share = np.array([1 - MALE_BIRTH_SHARE, MALE_BIRTH_SHARE])
     for name, mdl in models.items():
         rows = pd.DataFrame([{"birth_decade": b / 10, "male": m, "income_poverty_ratio": inc}
                              for b in born for m in (0, 1) for inc in deciles])
         H = mdl.hazards(rows).reshape(len(born), 2, len(deciles), -1).mean(axis=2)  # (born, sex, ages)
         h = H[b_i, m_i, np.minimum(a_i, H.shape[-1] - 1)]
         exp_d = pd.Series(n_i * -np.log1p(-np.clip(h, 0, 1 - 1e-9))).groupby(pop["year"].to_numpy()).sum().reindex(years)
+        # Projection after the last UNWPP year, with this network's own risks
+        ages = np.arange(top + 1)
+        risk = lambda y: np.clip(H[(y - ages - born[0])[None, :].repeat(2, 0), np.arange(2)[:, None],
+                                   np.minimum(ages, H.shape[-1] - 1)[None, :]], 0, 1 - 1e-9)  # (sex, age) in year y
+        P = start.copy()
+        for y in range(last + 1, int(years[-1]) + 1):
+            q = risk(y - 1)
+            nxt = np.zeros_like(P)
+            nxt[:, 1:] = P[:, :-1] * (1 - q[:, :-1])
+            nxt[:, -1] += P[:, -1] * (1 - q[:, -1])  # the open last age group stays
+            nxt[:, 0] = float(born_future.get(y, born_future.iloc[-1])) * share
+            P = nxt
+            exp_d.loc[y] = float((P * -np.log1p(-risk(y))).sum())
         out["models"][name] = {"deaths": as_list(exp_d)}
         i = years.tolist().index(2019)
         print(f"  {name}: 2019 deaths {exp_d.iloc[i]:,.0f}, UN {out['un_deaths'][i]:,}")
@@ -334,7 +373,7 @@ def main() -> None:
            "brier_years": BRIER_YEARS, "n_points": N_POINTS, "survival_years": SURVIVAL_YEARS, "models": []}
     for name, mdl in models.items():
         if name in keep:
-            out["models"].append(keep[name][0])
+            out["models"].append({**keep[name][0], "curvature": round(curvature_at(mdl, pts), 6)})  # cheap: always fresh
             continue
         t0 = time.perf_counter()
         print(f"== {name}: training people", flush=True)
@@ -352,7 +391,8 @@ def main() -> None:
                          "c_index_test": pred["c_index"]},
             "per_source": {"test": pred["per_source"], "train": fit["per_source"]},
             "calibration": {"distribution": pred["distribution"], "reliability": pred["reliability"]},
-            "influence": round(influence_at(mdl, pts), 6),  # input influence at the random points (Regu's L-curve)
+            "influence": round(influence_at(mdl, pts), 6),  # input influence (slopes) at the random points
+            "curvature": round(curvature_at(mdl, pts), 6),  # curvature at the random points (Regu's L-curve)
             "entropy": {"test_people": pred["entropy_people"],
                         "random_points": round(float(ent_points.mean()), 4),
                         # entropy by starting age, at the random points (10-year groups)
@@ -369,9 +409,7 @@ def main() -> None:
         m["entropy"]["by_start_age"] = {str(int(k)): v for k, v in m["entropy"]["by_start_age"].items()}
     t0 = time.perf_counter()
     print("== self-consistency (births x survival)")
-    sc = self_consistency(todo, income_deciles(train))
-    sc["models"] = {n: (keep[n][1] if n in keep else sc["models"][n]) for n in models}
-    out["self_consistency"] = sc
+    out["self_consistency"] = self_consistency(models, income_deciles(train))  # cheap: every network
     print("== resemblance to the UNWPP life tables")
     un = un_resemblance(todo, train)
     out["un"] = {n: (keep[n][2] if n in keep else un[n]) for n in models}

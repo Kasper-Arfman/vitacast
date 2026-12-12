@@ -193,7 +193,7 @@ def death_age_entropy(H: np.ndarray, start_age: np.ndarray) -> np.ndarray:
 
 # Training tab, "Fit to the data": death rate per year of the training people against one input
 # (x, fine bins), one line per age band; observed (deaths / person-years) and the network's
-# prediction for the same people and years. Data cells with too few person-years are left empty, so
+# prediction (as a rate per person-year, -ln(1 - h)) for the same people and years. Data cells with too few person-years are left empty, so
 # where the data is (and is not) shows; the prediction goes on over the whole axis.
 FIT_X = {"income": ("income_poverty_ratio", 1.0, np.arange(0, 5.01, 0.25)),   # ratio to the poverty line
          "birth_year": ("birth_decade", 10.0, np.arange(1885, 2006, 5))}     # birth year
@@ -217,7 +217,7 @@ def fit_by_x(mdl, people: pd.DataFrame) -> dict:
         death_age = np.clip(np.floor(exit_).astype(int) - model.AGE_MIN, 0, len(ages) - 1)
         D = np.zeros_like(E)
         D[np.flatnonzero(died), death_age[died]] = 1
-        P = E * H
+        P = E * -np.log1p(-np.clip(H, 0, 1 - 1e-9))  # rate per person-year, like deaths / person-years
         for k, (col, scale, edges) in FIT_X.items():
             xb = _bin(c[col].to_numpy() * scale, edges)
             ok = (xb >= 0) & (xb < len(edges) - 1)
@@ -248,7 +248,7 @@ def fit_by_x(mdl, people: pd.DataFrame) -> dict:
                 for cc in chunks(c):
                     E = np.clip(np.minimum(cc[model.EXIT].to_numpy()[:, None], ages[None, :] + 1)
                                 - np.maximum(cc[model.ENTRY].to_numpy()[:, None], ages[None, :]), 0, 1)[:, cols]
-                    num += float((E * mdl.hazards(cc)[:, cols]).sum())
+                    num += float((E * -np.log1p(-np.clip(mdl.hazards(cc)[:, cols], 0, 1 - 1e-9))).sum())
                     den += float(E.sum())
                 predicted[j, b] = num / den if den > 0 else np.nan
         rate = lambda v: [[round(float(x), 6) if e else None for x, e in zip(row, en)] for row, en in zip(v / np.maximum(py, 1e-9), enough)]

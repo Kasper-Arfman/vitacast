@@ -1,18 +1,131 @@
 ---
-// Guide: the first tab. Text: web/src/content/guide/guide.md
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import PersonForm from "../../components/PersonForm.astro";
 import Md from "../../components/Md.astro";
+import p from "../../data/predictor.json";
+
+const AGE_MAX = 110;    // the age slider's top
+const AGE_DEFAULT = 0;  // a newborn: the forecast opens on life expectancy at birth
 ---
 
-<VitacastLayout title="Guide">
-  <Md name="guide/guide" class="guide" />
+<VitacastLayout title="Forecast">
+  <Md name="forecast/intro" />
+  {p.meta.test_mode && <span class="badge">test mode</span>}
+
+  <PersonForm ageMax={AGE_MAX} ageDefault={AGE_DEFAULT} />
+
+  <div class="result">
+    <div class="card"><div id="density" class="chart"></div></div>
+    <div class="stats">
+      <div class="stat"><b id="median">–</b><span>median age at death</span></div>
+      <div class="stat"><b id="range">–</b><span>80% range</span></div>
+      <div class="stat"><b id="expectancy">–</b><span>life expectancy</span></div>
+      <div class="stat"><b id="reach">–</b><span id="reach-label">chance to reach 90</span></div>
+    </div>
+  </div>
+
+  <div class="card"><div id="survival" class="chart"></div></div>
+
+  <!-- text: web/src/content/forecast/intro.md; the button opens How it Works (the Guide) -->
+  <p class="how"><a href="/vitacast/guide/">How is this computed? →</a></p>
 </VitacastLayout>
 
+<script>
+  import { modelSelect, familyName } from "../../lib/models";
+  import { groupedBarChart } from "../../lib/barchart";
+  import { lineChart } from "../../lib/linechart";
+  import { personForm } from "../../lib/personForm";
+  import { ageAtDeath, lifeExpectancy, predictSurvival, type Person } from "../../lib/predictor";
+
+  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }, "best").data;
+  const X_MAX = d.age_max;
+  const XS = Array.from({ length: X_MAX + 1 }, (_, i) => i);
+
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const form = personForm(d.current_year, () => render());
+  const schedule = form.schedule;
+  const fmt = (v: number | null) => (v === null ? `${X_MAX}+` : v.toFixed(0));
+  const onAxis = (age: number, s: number[]) => XS.map((a) => (a < age ? 1 : s[a - age] ?? 0));
+
+  // The network's input is the birth year (calendar year = birth year + age): your age in the
+  // year you pick gives it.
+  function readPerson(): { person: Person; year: number } {
+    const { age = 0, sex, income, year } = form.read();
+    return { year, person: { age, birthYear: year - age, sex, income } };
+  }
+
+  function render() {
+    // An age-only network (the chi^2 experiment) ignores everything but age
+    $("model-inputs").textContent = d.features.length ? "" :
+      "Age only: this model ignores sex, income and birth year (everyone of your age gets the same curve).";
+    const { person, year } = readPerson();
+    const age = person.age;
+    const S = predictSurvival(d, person);
+    const [p10, median, p90] = [0.1, 0.5, 0.9].map((q) => ageAtDeath(S, age, q));
+
+
+    $("median").textContent = fmt(median);
+    $("range").textContent = `${fmt(p10)} – ${fmt(p90)}`;
+    $("expectancy").textContent = lifeExpectancy(S, age).toFixed(1);
+    const target = age < 90 ? 90 : Math.min(age + 5, X_MAX);
+    $("reach-label").textContent = `chance to reach ${target}`;
+    $("reach").textContent = `${Math.round(100 * S[target - age])}%`;
+
+    const markers = [{ x: age, label: String(year) },
+      ...[p10, median, p90].flatMap((v, i) => (v === null ? [] : [{ x: v, label: ["10%", "median", "90%"][i] }]))];
+
+    const density = XS.slice(0, -1).map((a) =>
+      a < age ? 0 : +(100 * (S[a - age] - S[a - age + 1])).toFixed(2));
+    lastDensity = density;
+    drawDensity();
+
+    $("survival").innerHTML = "<b>Chance of still being alive</b>" + lineChart(XS, [
+      // A forecast, not history: no data line here (historical fit: Validation tab). Model dashed.
+      { label: familyName((d as any).model_id), y: onAxis(age, S), color: "#13294d", dashed: true },
+    ], { xLabel: "Age", yLabel: "Probability still alive", markers,
+         shades: [{ from: 0, to: d.data_age_min, label: "extrapolated" },
+                  { from: d.data_age_max, to: X_MAX, label: "extrapolated" }] });
+  }
+
+  // The death distribution as tall as the four stacked cards next to it: the SVG is 760 wide
+  // in its own units and scales to the box, so pick its height from the box's width.
+  let lastDensity: number[] = [];
+  function drawDensity() {
+    const box = $("density"), card = box.parentElement!, stats = document.querySelector<HTMLElement>(".stats")!;
+    const cs = getComputedStyle(card);                          // the card's own padding and border
+    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    const wide = getComputedStyle(document.querySelector(".result")!).gridTemplateColumns.split(" ").length > 1;
+    const w = Math.min(box.clientWidth || 760, 760);
+    const target = wide ? stats.offsetHeight - pad : 260;      // narrow screen: cards below, fixed height
+    const height = Math.max(180, Math.round(target * 760 / w));
+    box.innerHTML = groupedBarChart(XS.slice(0, -1).map(String),
+      [{ name: familyName((d as any).model_id), values: lastDensity }], { x: "Age at death", y: "Chance (%)", xEnd: String(X_MAX) }, height);
+  }
+  window.addEventListener("resize", () => { if (lastDensity.length) drawDensity(); });
+
+  render();
+</script>
+
 <style>
-  .guide { max-width: 720px; }
-  .guide :global(h2) { color: #13294d; margin: 28px 0 0; font-size: 1.3em; }
-  .guide :global(h2:first-child) { margin-top: 0; }
-  .guide :global(ul), .guide :global(ol) { padding-left: 22px; }
-  .guide :global(li) { margin-bottom: 4px; }
-  .guide :global(strong) { color: #13294d; }
+  /* the link to the Guide: a centred, outlined pill under the charts */
+  .how { text-align: center; margin: 24px 0 8px; }
+  .how a { display: inline-block; padding: 8px 18px; border: 1px solid #13294d; border-radius: 999px;
+    color: #13294d; text-decoration: none; font-weight: 600; font-size: 0.95em; }
+  .how a:hover { background: #13294d; color: #fff; }
+  /* the death distribution with the cards stacked on its right */
+  .result { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; align-items: stretch; margin-top: 12px; }
+  .result > .card { margin: 0; }
+  @media (max-width: 720px) { .result { grid-template-columns: 1fr; } }
+  .stats { display: flex; flex-direction: column; gap: 8px; }
+  .stat { border: 1px solid #ddd; border-radius: 8px; padding: 8px 14px; }
+  .stat b { display: block; font-size: 1.6em; color: #13294d; }
+  .stat span { font-size: 0.85em; color: #666; }
+  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.mark) { font-size: 11px; fill: #666; }
+  .chart :global(.value) { display: none; }
+  .chart :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
+  .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .chart :global(rect:hover) { opacity: 0.75; }
 </style>

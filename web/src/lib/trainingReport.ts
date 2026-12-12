@@ -3,7 +3,7 @@
 import { lineChart, type Line } from "./linechart";
 
 export type Training = {
-  model_id?: string; model?: string; maxent_T?: number; regu_lambda?: number; start?: string; architecture: string;
+  model_id?: string; model?: string; maxent_T?: number; regu_lambda?: number; regu_curvature?: boolean; start?: string; architecture: string;
   features: string[]; parameters: number; device: string;
   settings: { learning_rate: number; patience: number; max_minutes: number; optimizer: string;
     selection?: string; lr_schedule?: { halve_after: number; factor: number; min_factor: number };
@@ -63,8 +63,12 @@ const pairedAxes = (ytr: number[], yva: number[]) => {
 
 export const lossText = (t: Training) =>
   t.regu_lambda && t.maxent_T ? `cross-entropy − ${t.maxent_T} × entropy of the predicted age at death + ${t.regu_lambda} ×
-    input influence, both at ${(t.settings.maxent_points ?? 0).toLocaleString("en")} random points spread uniformly over the
+    ${t.regu_curvature ? "curvature (bend of the log-odds in age and the inputs)" : "input influence"}, both at ${(t.settings.maxent_points ?? 0).toLocaleString("en")} random points spread uniformly over the
     inputs, new every epoch (maximum entropy and regularisation together)` :
+  t.regu_lambda && t.regu_curvature ? `cross-entropy + ${t.regu_lambda} × curvature: the mean squared second derivative
+    (bend) of the log-odds of dying, in age and in every input with more than two values (sex is left free), at
+    ${(t.settings.maxent_points ?? 0).toLocaleString("en")} random points spread uniformly over the inputs, new every
+    epoch (regularised fit: straight lines cost nothing, so trends are extended in straight lines)` :
   t.regu_lambda ? `cross-entropy + ${t.regu_lambda} × input influence: the mean squared change of the log-odds of
     dying per input (slope per standard deviation; for sex the female–male difference), over every age, at
     ${(t.settings.maxent_points ?? 0).toLocaleString("en")} random points spread uniformly over the inputs, new every

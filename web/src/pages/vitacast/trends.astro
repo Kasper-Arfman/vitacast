@@ -1,8 +1,8 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import Md from "../../components/Md.astro";
+import PersonForm from "../../components/PersonForm.astro";
 import p from "../../data/predictor.json";
-import un from "../../data/un_us_life_expectancy.json";
 
 ---
 
@@ -11,74 +11,38 @@ import un from "../../data/un_us_life_expectancy.json";
   <Md name="trends/intro" />
   {p.meta.test_mode && <span class="badge">test mode</span>}
 
-  <div class="card form">
-    <div class="field">
-      <label for="model">Model</label>
-      <select id="model"></select>
-    </div>
-    <div class="field">
-      <label for="age">Age in that year <span class="opt">optional</span></label>
-      <input id="age" type="number" min="0" max="100" placeholder="Not provided" />
-      <span class="hint">0 = newborn. Not provided = averaged over the ages of the whole population.</span>
-    </div>
-    <div class="field">
-      <label for="sex">Sex <span class="opt">optional</span></label>
-      <select id="sex">
-        <option value="">Not provided (women and men, by population share)</option>
-        <option value="Female">Female</option>
-        <option value="Male">Male</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="income">Household income vs. poverty line <span class="opt">optional</span></label>
-      <input id="income" type="number" min="0" max="5" step="0.1" placeholder="Not provided" />
-      <span class="hint">Not provided = averaged over the 10 income deciles of the survey participants.</span>
-    </div>
+  <!-- the same selection window as Individual age; here the age may be left out (then the
+       whole population, by the UN's age shares) and "Alive in" is the year the tiles show -->
+  <PersonForm ageMax={100} ageOptional />
+
+  <!-- the chart with the year cards stacked on its right, as on Individual age -->
+  <div class="result">
+    <div class="card"><div id="prediction" class="chart"></div></div>
+    <div class="stats" id="stats"></div>
   </div>
-
-  <h3>Prediction</h3>
-  <div class="stats" id="stats"></div>
-  <div class="card"><div id="prediction" class="chart"></div></div>
-  <Md name="trends/prediction" class="note" />
-
-  <h3>By birth year</h3>
-  <div class="card"><div id="by-birth" class="chart"></div></div>
-  <Md name="trends/by-birth" class="note" />
-
-  <h3>Validation against UNWPP</h3>
-  <div class="stats" id="stats-validation"></div>
-  <div class="card"><div id="chart" class="chart"></div></div>
-
-  <Md name="trends/validation" class="note" values={{ first_year: p.data_years[0], last_year: p.data_years[1],
-    un_last_year: un.years[un.years.length - 1] }} />
 </VitacastLayout>
 
 <script>
-  import { modelSelect } from "../../lib/models";
+  import { modelSelect, familyName } from "../../lib/models";
   import unData from "../../data/un_us_life_expectancy.json";
   import { lineChart } from "../../lib/linechart";
   import { Trends, type PredictorData } from "../../lib/predictor";
+  import { personForm, type Sex } from "../../lib/personForm";
 
-  type Sex = "Female" | "Male";
   let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }).data;
   const un = unData as unknown as {
     years: number[]; Female: number[][]; Male: number[][]; population: Record<Sex, number[][]>;
   };
   const [Y0, Y1] = d.trend_years;
   const YEARS = Array.from({ length: Y1 - Y0 + 1 }, (_, i) => Y0 + i);
-  const [dataStart, dataEnd] = d.data_years;  // calendar years with training data
   const unFirst = un.years[0], unLast = un.years[un.years.length - 1];
+  const Y_MIN = 40, Y_MAX = 120;  // the chart's age axis
+  const END_LABELS = 70;          // room right of the plot for the line labels (SVG units)
   const ALL_AGES = Array.from({ length: 101 }, (_, i) => i);
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-  const ageInput = $<HTMLInputElement>("age");
-  const sexInput = $<HTMLSelectElement>("sex");
-  const incomeInput = $<HTMLInputElement>("income");
-
-  const readNumber = (el: HTMLInputElement, lo: number, hi: number) => {
-    const raw = el.value.trim();
-    return raw === "" || !Number.isFinite(+raw) ? undefined : Math.min(Math.max(+raw, lo), hi);
-  };
+  const form = personForm(d.current_year, () => render());
+  const schedule = form.schedule;
 
   /** Population-weighted average of f(sex, age) in `year` (UNWPP population counts; outside the
    *  UNWPP years the nearest year's population). */
@@ -92,114 +56,109 @@ import un from "../../data/un_us_life_expectancy.json";
     return sum / w;
   }
 
+  // The network's risks per birth year are the slow part (~0.8 s with income not provided: 10
+  // income deciles x ~450 birth years); everything after them takes ~5 ms. Keep them per model
+  // and income, so moving age, sex or year reuses them and only a new income recomputes.
+  const cache = new Map<string, Trends>();
+  function trendsFor(model: PredictorData, income: number | undefined): Trends {
+    const key = `${(model as any).model_id}|${income ?? "none"}`;
+    let t = cache.get(key);
+    if (!t) {
+      t = new Trends(model, income);
+      if (cache.size > 20) cache.delete(cache.keys().next().value!);  // drop the oldest
+      cache.set(key, t);
+    }
+    return t;
+  }
+
+  /** Survival by age (age_min..age_max) of everyone in `year`, weighted as in weighted(): each
+   *  person 1 up to their current age, then their own cohort's risks. */
+  function mixedSurvival(t: Trends, year: number, sexes: Sex[], ages: number[]): Float64Array {
+    const i = un.years.indexOf(Math.min(Math.max(year, unFirst), unLast));
+    const S = new Float64Array(d.age_max - d.age_min + 1);
+    let w = 0;
+    for (const sex of sexes) for (const a of ages) {
+      const n = un.population[sex][i][a];
+      t.addCohortSurvival(S, n, sex, a, year); w += n;
+    }
+    return S.map((v) => v / w);
+  }
+
+  /** The age by which a fraction q has died (S falls to 1 - q), interpolated; age_max if later. */
+  function deathAge(S: Float64Array, q: number): number {
+    for (let k = 1; k < S.length; k++)
+      if (S[k] <= 1 - q) return d.age_min + k - 1 + (S[k - 1] - (1 - q)) / (S[k - 1] - S[k]);
+    return d.age_max;
+  }
+
   function render() {
-    const ageRaw = readNumber(ageInput, 0, 100);
-    const age = ageRaw === undefined ? undefined : Math.round(ageRaw);
-    const sex = (sexInput.value || undefined) as Sex | undefined;
-    const income = readNumber(incomeInput, 0, 5);
+    const { age, sex, income, year: cy } = form.read();
     const sexes: Sex[] = sex ? [sex] : ["Female", "Male"];
     const ages = age === undefined ? ALL_AGES : [age];
 
-    const t = new Trends(d, income);
-    const period = YEARS.map((y) => weighted(y, sexes, ages, (s, a) => t.period(s, a, y)));
+    const t = trendsFor(d, income);
     const cohort = YEARS.map((y) => weighted(y, sexes, ages, (s, a) => t.cohort(s, a, y)));
     const atC = (y: number) => cohort[y - Y0];
-    const obs = YEARS.map((y) => {
-      const i = un.years.indexOf(y);
-      return i < 0 ? null : weighted(y, sexes, ages, (s, a) => un[s][i][a]);
-    });
-    const at = (y: number) => period[y - Y0];
-
-    // Axis fitted to the data, rounded outward to multiples of 5
-    const all = [...period, ...obs.filter((v): v is number => v !== null)];
-    const yMin = Math.floor((Math.min(...all) - 0.5) / 5) * 5;
-    const yMax = Math.ceil((Math.max(...all) + 0.5) / 5) * 5;
-
-    const who = [sex ? (sex === "Female" ? "women" : "men") : "people",
-      age === undefined ? "of all ages" : age === 0 ? "at birth" : `aged ${age}`,
-      income !== undefined ? `with income ${income}× poverty line` : ""].filter(Boolean).join(" ");
-    const perDecade = (at(2023) - at(1993)) / 3;
-    const cy = d.current_year;
     const tile = ([v, l]: string[]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
-    $("stats").innerHTML = [
-      [`${atC(cy).toFixed(1)}`, `${cy}`], [`${atC(2050).toFixed(1)}`, `2050 (extrapolated)`],
-      [`${atC(1950).toFixed(1)}`, `1950`],
-    ].map(tile).join("");
-    const cMin = Math.floor((Math.min(...cohort) - 0.5) / 5) * 5;
-    const cMax = Math.ceil((Math.max(...cohort) + 0.5) / 5) * 5;
-    $("prediction").innerHTML = `<b>Age that ${who} can expect to reach, by calendar year</b>` +
-      lineChart(YEARS, [{ label: `${d.model_label ?? "CrossEnt"}: prediction`, y: cohort, color: "#13294d" }], {
-        xLabel: "Calendar year", yLabel: "Expected age at death", yMin: cMin, yMax: cMax,
+    // 1950, the year you picked and 2050, oldest on top (the picked year once, if it is one of those)
+    const label = (y: number) => y > unLast ? `${y} (extrapolated)` : String(y);
+    $("stats").innerHTML = [...new Set([1950, cy, 2050])].sort((a, b) => a - b)
+      .map((y) => tile([atC(y).toFixed(1), label(y)])).join("");
+    // Shaded: between 10% and 90% died, and between 40% and 60% died (nested, darker in the middle),
+    // from the population's combined survival curve in each year (same weights as the line)
+    const COVER = [0.8, 0.2];  // the middle 80% (10-90% died) and 20% (40-60% died)
+    const lo = COVER.map(() => [] as number[]), hi = COVER.map(() => [] as number[]);
+    for (const y of YEARS) {
+      const S = mixedSurvival(t, y, sexes, ages);
+      COVER.forEach((c, i) => { lo[i].push(deathAge(S, (1 - c) / 2)); hi[i].push(deathAge(S, (1 + c) / 2)); });
+    }
+    const clip = (v: number) => Math.min(Math.max(v, Y_MIN), Y_MAX);
+    // stacked: the inner band adds to the outer one, so 10-90% light, 40-60% dark
+    const BAND_OPACITY = [0.16, 0.4];
+    const bands = COVER.map((c, i) => ({ label: `${Math.round(50 - c * 50)}-${Math.round(50 + c * 50)}% died`, lo: lo[i].map(clip), hi: hi[i].map(clip),
+      color: "#2f5fa8", opacity: BAND_OPACITY[i], legend: false, edges: true }));
+    // y axis fixed at 40-120 (ticks every 20); bands kept inside it
+    // as Individual age's chart: no title, no legend, larger axis titles
+    $("prediction").innerHTML =
+      lineChart(YEARS, [{ label: familyName((d as any).model_id), y: cohort, color: "#13294d", legend: false }], {
+        xLabel: "Calendar year", yLabel: "Expected age at death", yMin: Y_MIN, yMax: Y_MAX,
         yFormat: (v: number) => v.toFixed(0),
-        markers: [{ x: cy, label: "today" }],
-        shades: [{ from: unLast, to: Y1, label: "extrapolated" }],
+        markers: [{ x: cy, label: cy === d.current_year ? "today" : String(cy) }],
+        shades: [{ from: unLast, to: Y1, label: "extrapolated" }], bands,
+        // what each dashed line and the line itself mean, at their right ends
+        endLabels: [
+          ...COVER.flatMap((c, i) => [
+            { y: clip(hi[i][hi[i].length - 1]), label: `${Math.round(50 + c * 50)}% died`, color: "#2f5fa8" },
+            { y: clip(lo[i][lo[i].length - 1]), label: `${Math.round(50 - c * 50)}% died`, color: "#2f5fa8" }]),
+          { y: cohort[cohort.length - 1], label: "average", color: "#13294d" },
+        ],
+        endLabelWidth: END_LABELS,
+        // the values where the lines cross the picked year ("Alive in")
+        pointLabels: [
+          ...COVER.flatMap((_, i) => [hi[i][cy - Y0], lo[i][cy - Y0]]).map((v) => ({ x: cy, y: clip(v), label: v.toFixed(0), color: "#2f5fa8" })),
+          { x: cy, y: atC(cy), label: atC(cy).toFixed(1), color: "#13294d" },
+        ],
       });
-
-    // By birth year: cohort estimate at birth (or at the entered age, reached in birth year + age)
-    const a0 = age ?? 0;
-    const byBirth = YEARS.map((b) => weighted(b + a0, sexes, [a0], (s, a) => t.cohort(s, a, b + a)));
-    const bMin = Math.floor((Math.min(...byBirth) - 0.5) / 5) * 5;
-    const bMax = Math.ceil((Math.max(...byBirth) + 0.5) / 5) * 5;
-    const whoB = [sex ? (sex === "Female" ? "Women" : "Men") : "People",
-      income !== undefined ? `with income ${income}× poverty line` : ""].filter(Boolean).join(" ");
-    $("by-birth").innerHTML = `<b>${whoB}: expected age at death ${a0 ? `(alive at ${a0})` : "at birth"}, by birth year</b>` +
-      lineChart(YEARS, [{ label: `${d.model_label ?? "CrossEnt"}: prediction`, y: byBirth, color: "#13294d" }], {
-        xLabel: "Birth year", yLabel: "Expected age at death", yMin: bMin, yMax: bMax,
-        yFormat: (v: number) => v.toFixed(0),
-      });
-
-    $("stats-validation").innerHTML = [
-      [`${at(1950).toFixed(1)}`, `1950`], [`${at(2000).toFixed(1)}`, `2000`],
-      [`${at(cy).toFixed(1)}`, `${cy}`], [`${at(2050).toFixed(1)}`, `2050 (extrapolated)`],
-      [`${perDecade >= 0 ? "+" : ""}${perDecade.toFixed(1)} y`, `per decade (1993–2023)`],
-    ].map(tile).join("");
-
-    $("chart").innerHTML = `<b>Official method: ${who}, by calendar year</b>` + lineChart(YEARS, [
-      { label: d.model_label ?? "CrossEnt", y: period, color: "#13294d", dashed: true },  // model dashed, UNWPP (data) solid
-      { label: income === undefined ? "UNWPP, USA" : "UNWPP, whole US population",
-        y: obs, color: "#e07a2e" },
-    ], {
-      xLabel: "Calendar year", yLabel: "Expected age at death", yMin, yMax,
-      yFormat: (v: number) => v.toFixed(0),
-      markers: [{ x: dataStart, label: "survey data" }, { x: dataEnd, label: "ends" }],
-      shades: [{ from: unLast, to: Y1, label: "extrapolated" }],
-    });
   }
 
-  let pending = false;
-  const schedule = () => {
-    if (pending) return;
-    pending = true;
-    requestAnimationFrame(() => { pending = false; render(); });
-  };
-  ageInput.addEventListener("input", schedule);
-  sexInput.addEventListener("change", schedule);
-  incomeInput.addEventListener("input", schedule);
   render();
 </script>
 
 <style>
-  .form { display: grid; gap: 18px; }
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  .field label { font-weight: 600; color: #13294d; }
-  .opt { font-weight: 400; color: #888; font-size: 0.85em; margin-left: 6px; }
-  .row { display: flex; align-items: center; gap: 12px; }
-  .row input[type="range"] { flex: 1; min-width: 200px; accent-color: #13294d; }
-  input[type="number"], select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
-  #age { width: 90px; }
-  #income { width: 140px; }
-  select { width: 300px; max-width: 100%; }
-  .hint { color: #777; font-size: 0.85em; }
-  button.link { border: none; background: none; color: #13294d; text-decoration: underline; padding: 0; font-weight: 400; }
-  button.link:hover { background: none; color: #2f5596; }
-  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
-  .stats :global(.stat) { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 120px; }
+  .result { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; align-items: start; margin-top: 12px; }
+  .result > .card { margin: 0; }
+  @media (max-width: 720px) { .result { grid-template-columns: 1fr; } }
+  .stats { display: flex; flex-direction: column; gap: 8px; }
+  .stats :global(.stat) { border: 1px solid #ddd; border-radius: 8px; padding: 8px 14px; }
   .stats :global(.stat b) { display: block; font-size: 1.6em; color: #13294d; }
   .stats :global(.stat span) { font-size: 0.85em; color: #666; }
-  .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
+  /* 760 + the end labels' room (END_LABELS), so the plot itself stays as wide as before */
+  .chart :global(svg) { width: 100%; max-width: 830px; height: auto; display: block; }
   .chart :global(.tick) { font-size: 12px; fill: #666; }
-  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.axis) { font-size: 16px; fill: #000; }
+  .chart :global(.point-label) { font-size: 12px; font-weight: 600; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
+  .chart :global(.legend:empty) { display: none; }
   .chart :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
   .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
 </style>

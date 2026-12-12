@@ -1,0 +1,183 @@
+---
+// The selection window of the Forecast pages (Individual age and Population age): model, sex,
+// age, the year you are alive in and household income. The page wires it up with
+// personForm() from lib/personForm.ts, which reads the values and keeps sliders and boxes in step.
+//
+// An optional field (income; age when ageOptional) has one extra slider position at its far
+// left, before 0: a round "not provided" spot, the default. The script moves the slider's
+// minimum so the spot sits centred above its label and 0 where the label ends.
+import p from "../data/predictor.json";
+
+interface Props {
+  ageMax?: number;
+  ageDefault?: number;      // when the age is required
+  ageOptional?: boolean;    // age may be left out (Population age: then the whole population)
+}
+const { ageMax = 110, ageDefault = 0, ageOptional = false } = Astro.props;
+
+const YEAR_MIN = 1950, YEAR_MAX = 2050;
+const nowAt = (p.current_year - YEAR_MIN) / (YEAR_MAX - YEAR_MIN);  // where this year sits on the slider
+// The starting layout of an optional slider (the script recomputes it from the slider's width)
+const NONE = -0.08;
+const at = (v: number, max: number) => (v - NONE * max) / (max - NONE * max);
+const INCOME_MAX = 5;
+---
+
+<div class="card form">
+  <div class="field f-model">
+    <label for="model">Model</label>
+    <div class="row"><select id="model"></select></div>
+    <span id="model-inputs" class="hint"></span>
+  </div>
+  <fieldset class="field f-sex" id="sex">
+    <legend>Sex</legend>
+    <div class="radios">
+      <label class="none"><input type="radio" name="sex" value="" checked /><span>not provided</span></label>
+      <label><input type="radio" name="sex" value="Female" /><span>female</span></label>
+      <label><input type="radio" name="sex" value="Male" /><span>male</span></label>
+    </div>
+  </fieldset>
+
+  {ageOptional ? (
+    <div class="field f-age optional off">
+      <label for="age">Age</label>
+      <div class="row">
+        <div class="slider marks">
+          <input id="age-slider" type="range" min={NONE * ageMax} max={ageMax} step="any" value={NONE * ageMax}
+            style={`--zero: ${at(0, ageMax)}`} />
+          <span class="now none-mark">not provided</span>
+        </div>
+        <input id="age" type="number" min="0" max={ageMax} step="1" placeholder="none" />
+      </div>
+    </div>
+  ) : (
+    <div class="field f-age">
+      <label for="age">Age</label>
+      <div class="row">
+        <input id="age-slider" type="range" min="0" max={ageMax} value={ageDefault} />
+        <input id="age" type="number" min="0" max={ageMax} value={ageDefault} />
+      </div>
+    </div>
+  )}
+
+  <div class="field f-alive">
+    <label for="alive">Alive in</label>
+    <div class="row">
+      <div class="slider">
+        <input id="alive-slider" type="range" min={YEAR_MIN} max={YEAR_MAX} value={p.current_year} />
+        <!-- tiny marker at this year (thumb 16 px: its centre runs from 8 px to 100% - 8 px) -->
+        <button type="button" id="now-mark" class="now" style={`left: calc(8px + (100% - 16px) * ${nowAt})`}
+          title="Back to this year">{p.current_year}</button>
+      </div>
+      <input id="alive" type="number" min={YEAR_MIN} max={YEAR_MAX} value={p.current_year} />
+    </div>
+  </div>
+
+  <div class="field f-income optional off">
+    <label for="income" title="Your household income divided by the poverty line for your household size: 1 = at the poverty line, 2 = twice it. 5 means 5 or more (the data caps it there).">Household income ÷ poverty line</label>
+    <div class="row">
+      <div class="slider marks">
+        <!-- marks: not provided, the poverty line, the median of the data and the top group (5+) -->
+        <input id="income-slider" type="range" min={NONE * INCOME_MAX} max={INCOME_MAX} step="any" value={NONE * INCOME_MAX}
+          style={`--zero: ${at(0, INCOME_MAX)}`} />
+        <span class="now none-mark">not provided</span>
+        <span class="now" data-v="1" style={`--f: ${at(1, INCOME_MAX)}`}>poverty line</span>
+        <span class="now" data-v={p.income_median} style={`--f: ${at(p.income_median, INCOME_MAX)}`}>median ({p.income_median})</span>
+        <span class="now top-mark">top {p.income_top_share}%</span>
+      </div>
+      <input id="income" type="number" min="0" max={INCOME_MAX} step="0.05" placeholder="none" />
+    </div>
+  </div>
+</div>
+
+<style>
+  /* two columns: left model, age, year; right sex and income */
+  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 32px; padding: 12px 16px;
+    grid-template-areas: "model sex" "age income" "alive ."; }
+  .f-model { grid-area: model; } .f-age { grid-area: age; } .f-alive { grid-area: alive; }
+  .f-sex { grid-area: sex; } .f-income { grid-area: income; }
+  @media (max-width: 720px) { .form { grid-template-columns: 1fr; grid-template-areas: "model" "age" "alive" "sex" "income"; } }
+  .field { display: flex; flex-direction: column; gap: 2px; }
+  .field label { font-weight: 600; color: #13294d; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .hint { color: #777; font-size: 0.85em; }
+  .hint:empty { display: none; }
+  input[type="number"], select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }
+  /* the model's setting box (added by script) is as wide as its longest option */
+  select { width: auto; min-width: 180px; align-self: flex-start; }
+  select[hidden] { display: none; }
+  #age, #alive, #income { width: 90px; box-sizing: border-box; }
+
+  /* Sliders: a thin grey track, filled navy up to a round navy thumb (the thumb is 16 px, so its
+     centre runs from 8 px to 100% - 8 px; --f is its position as a fraction, set by the script) */
+  .row input[type="range"] {
+    flex: 1; min-width: 200px; height: 16px; margin: 0; background: transparent; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+    --f: 0; --at: calc(8px + (100% - 16px) * var(--f));
+    --track: linear-gradient(to right, #13294d var(--at), #dde1e7 var(--at));
+  }
+  .row input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
+  .row input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
+  .row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%;
+    background: #13294d; border: 2px solid #fff; box-shadow: 0 0 0 1px #13294d; box-sizing: border-box;
+  }
+  .row input[type="range"]::-moz-range-thumb {
+    width: 16px; height: 16px; border-radius: 50%; background: #13294d; border: 2px solid #fff;
+    box-shadow: 0 0 0 1px #13294d; box-sizing: border-box;
+  }
+  .row input[type="range"]:focus-visible { outline: none; }
+  .row input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px #13294d, 0 0 0 4px #13294d33; }
+  .row input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 1px #13294d, 0 0 0 4px #13294d33; }
+  .slider { flex: 1; min-width: 200px; position: relative; padding-bottom: 14px; }
+  .slider input[type="range"] { width: 100%; margin: 0; }
+  /* marks: a small tick with a label under the slider; this year's is clickable */
+  .now { position: absolute; top: 18px; transform: translateX(-50%); border: 0; background: none;
+    padding: 0; font: inherit; font-size: 0.72em; color: #888; cursor: pointer; line-height: 1; white-space: nowrap; }
+  .now::before { content: ""; display: block; width: 1px; height: 5px; background: #888; margin: 0 auto 1px; }
+  .now:hover { color: #13294d; }
+  span.now { cursor: default; }
+
+  /* Optional sliders: "not provided" is a round spot at the left end (where the thumb rests),
+     then a gap, then the track, filled from 0 (--zero: where 0 sits, as a fraction) up to the thumb */
+  .optional input[type="range"] {
+    --z: calc(8px + (100% - 16px) * var(--zero));
+    /* the track starts at 0 with a round end: a half-circle (radius 3 px, half the track's
+       height) centred on 0, then the bar itself; the end takes the fill colour */
+    --cap: #13294d;
+    --track: radial-gradient(circle at var(--z) 50%, var(--cap) 2.5px, transparent 3px),
+      linear-gradient(to right, transparent var(--z), #13294d var(--z), #13294d var(--at), #dde1e7 var(--at));
+    background: radial-gradient(circle at 8px 50%, #dde1e7 5px, transparent 5.5px);
+  }
+  /* the slider starts --pad in, so the "not provided" spot sits centred above its label */
+  .slider.marks { --pad: 23px; }
+  .slider.marks input[type="range"] { margin-left: var(--pad); width: calc(100% - var(--pad)); }
+  .slider.marks .now { left: calc(var(--pad) + 8px + (100% - var(--pad) - 16px) * var(--f, 0)); }
+  .slider.marks .now.top-mark { left: auto; right: 0; transform: none; text-align: right; }
+  .now.top-mark::before { margin: 0 7px 1px auto; }
+  .now.none-mark { font-style: italic; }
+  /* not provided: no fill, and an empty (white, grey-ringed) thumb on the spot */
+  .optional.off input[type="range"] { --cap: #dde1e7; --at: var(--z); }
+  .optional.off input[type="range"]::-webkit-slider-thumb { background: #fff; border-color: #fff; box-shadow: 0 0 0 2px #8a919c; }
+  .optional.off input[type="range"]::-moz-range-thumb { background: #fff; border-color: #fff; box-shadow: 0 0 0 2px #8a919c; }
+
+  /* Sex: three round spots in a row, each with its name underneath, styled like the sliders: an
+     unpicked spot is a small grey dot, the picked one the navy thumb, and a picked "not
+     provided" the empty (white, grey-ringed) thumb */
+  fieldset.f-sex { border: 0; margin: 0; padding: 0; min-width: 0; }
+  fieldset.f-sex legend { padding: 0; font-weight: 600; color: #13294d; }
+  .radios { display: flex; gap: 28px; padding-top: 2px; }
+  .radios label { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+    font-weight: 400; font-size: 0.72em; color: #888; line-height: 1; }
+  .radios label.none { font-style: italic; }
+  .radios label:hover, .radios input:checked + span { color: #13294d; }
+  .radios input {
+    -webkit-appearance: none; appearance: none; margin: 0; width: 16px; height: 16px; border-radius: 50%;
+    box-sizing: border-box; cursor: pointer;
+    background: radial-gradient(circle, #dde1e7 5px, transparent 5.5px);
+  }
+  .radios input:checked { background: #13294d; border: 2px solid #fff; box-shadow: 0 0 0 1px #13294d; }
+  .radios label.none input:checked { background: #fff; box-shadow: 0 0 0 2px #8a919c; }
+  .radios label.none input:checked + span { color: #888; }  /* as the sliders' "not provided" */
+  .radios input:focus-visible { outline: none; box-shadow: 0 0 0 1px #13294d, 0 0 0 4px #13294d33; }
+</style>

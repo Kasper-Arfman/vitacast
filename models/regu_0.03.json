@@ -10,7 +10,7 @@
     "maxent_T": 0.0,
     "maxent_points": 4096,
     "patience": 100,
-    "max_minutes": 60.0,
+    "max_minutes": 1.0,
     "batch_size": null,
     "cells_weight": 1.0,
     "min_pull": 0.05,
@@ -20,13 +20,14 @@
     "equal_sampling": true,
     "child_years": null,
     "population_weights": true,
-    "selection": "training loss (cross-entropy + lambda x input influence)",
+    "selection": "training loss (cross-entropy + lambda x curvature)",
     "lr_schedule": {
       "halve_after": 20,
       "factor": 0.5,
       "min_factor": 0.001
     },
-    "regu_lambda": 0.03
+    "regu_lambda": 0.03,
+    "regu_curvature": true
   },
-  "trained_at": "2026-12-10 11:11"
+  "trained_at": "2026-12-10 13:51"
 }

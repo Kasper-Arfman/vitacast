@@ -26,12 +26,14 @@ export interface AxisLabels {
   x?: string;
   y?: string;
   series?: string;
+  /** an extra x label one step past the last category (e.g. ages 0-119 end on "120") */
+  xEnd?: string;
 }
 
 /** yMax: fixed top of the value axis (so charts compared side by side keep one scale); default from the data. */
 export function groupedBarChart(categories: string[], series: Series[], labels: AxisLabels = {}, height = 320, yMax?: number): string {
   const width = 760;
-  const m = { top: 16, right: 10, bottom: labels.x ? 52 : 34, left: labels.y ? 70 : 50 };
+  const m = { top: 16, right: labels.xEnd !== undefined ? 22 : 10, bottom: labels.x ? 52 : 34, left: labels.y ? 70 : 50 };
   const innerW = width - m.left - m.right;
   const innerH = height - m.top - m.bottom;
 
@@ -65,7 +67,9 @@ export function groupedBarChart(categories: string[], series: Series[], labels: 
     const label = ci % labelEvery === 0
       ? `<text x="${ci * band + band / 2}" y="${innerH + 18}" class="tick" text-anchor="middle">${esc(c)}</text>` : "";
     return rects + label;
-  }).join("");
+  }).join("") +
+    (labels.xEnd !== undefined && categories.length % labelEvery === 0
+      ? `<text x="${categories.length * band + band / 2}" y="${innerH + 18}" class="tick" text-anchor="middle">${esc(labels.xEnd)}</text>` : "");
 
   const axes =
     (labels.x ? `<text x="${innerW / 2}" y="${innerH + 42}" class="axis-label" text-anchor="middle">${esc(labels.x)}</text>` : "") +

@@ -154,6 +154,17 @@ export class Trends {
     const h = this.row(sex, year - age);
     return this.expected(age, (a) => h[a - this.d.age_min]);
   }
+
+  /** Cohort survival of someone this age in `year`, added (times `weight`) into `into`, indexed
+   *  by age from age_min to age_max: 1 up to their current age, then their own life's risks. */
+  addCohortSurvival(into: Float64Array, weight: number, sex: "Female" | "Male", age: number, year: number) {
+    const d = this.d, h = this.row(sex, year - age);
+    let s = 1;
+    for (let k = 0; k < into.length; k++) {
+      into[k] += weight * s;
+      if (d.age_min + k >= age && k < h.length) s *= 1 - h[k];
+    }
+  }
 }
 
 /** Survival from `age` for an age-only hazard curve (the life table). */

@@ -4,7 +4,7 @@ import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import Md from "../../components/Md.astro";
 import nn from "../../data/model_neural.json";
 import { modelDocs } from "../../lib/modelDocs";
-import NetworkDiagram from "../../components/NetworkDiagram.astro";
+import { networkDiagram } from "../../lib/networkDiagram";
 import { FEATURE_COUNT, HIDDEN } from "../../lib/network";
 
 const MODELS = await modelDocs();
@@ -14,9 +14,7 @@ const parameters = (inputs + 1) * HIDDEN + (HIDDEN + 1) * HIDDEN + HIDDEN + 1;
 
 <VitacastLayout title="Models">
   <!-- text: web/src/content/models/*.md; one tab per web/src/models/*.md -->
-  <Md name="models/intro" />
-  <NetworkDiagram />
-  <Md name="models/architecture" class="note" values={{ inputs, hidden: HIDDEN, parameters: parameters.toLocaleString("en") }} />
+  <Md name="models/intro" values={{ diagram: networkDiagram(), inputs, hidden: HIDDEN, parameters: parameters.toLocaleString("en") }} />
 
   <!-- Tabs -->
   <nav class="tabs" role="tablist">
@@ -57,10 +55,23 @@ const parameters = (inputs + 1) * HIDDEN + (HIDDEN + 1) * HIDDEN + HIDDEN + 1;
   .panel :global(li > p) { margin: 0; }
   .panel :global(li code) { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em;
     background: #f3f5f9; border-radius: 3px; padding: 0 4px; }  /* text starts right under its heading */
-  /* A ``` block is a formula: light box, not the dark code theme (inline styles, hence !important). */
-  .panel :global(pre) { font-family: ui-monospace, Consolas, monospace; background: #f3f5f9 !important;
-    color: #1a1a1a !important; border-left: 3px solid #13294d; padding: 8px 12px; display: inline-block; margin: 4px 0; }
+  /* A ``` block is the loss function: centred and a little emphasised, in a light box, not the
+     dark code theme (inline styles, hence !important). */
+  .panel :global(pre) { font-family: ui-monospace, Consolas, monospace; font-size: 1.15em; font-weight: 600;
+    background: #f3f5f9 !important; color: #13294d !important; border: 1px solid #d5dbe7; border-radius: 8px;
+    padding: 10px 20px; width: fit-content; max-width: 100%; margin: 14px auto; }
   .panel :global(pre span) { color: inherit !important; }
+  /* Markdown tables: centred, with room between the columns and a line under the header */
+  .panel :global(table) { border-collapse: collapse; margin: 12px auto; }
+  .panel :global(th), .panel :global(td) { padding: 4px 16px; }
+  .panel :global(th) { border-bottom: 2px solid #13294d; color: #13294d; }
+  .panel :global(td) { border-bottom: 1px solid #e1e5ee; }
+  /* <details>: a collapsed explanation at the bottom of a tab */
+  .panel :global(details) { margin: 20px 0 8px; border: 1px solid #d5dbe7; border-radius: 8px; padding: 0 14px; }
+  .panel :global(summary) { cursor: pointer; font-weight: 600; color: #13294d; padding: 10px 0; }
+  .panel :global(details[open]) { padding-bottom: 6px; }
+  .panel :global(details[open] summary) { border-bottom: 1px solid #e1e5ee; margin-bottom: 8px; }
+  .panel :global(pre code) { font-size: inherit; font-weight: inherit; }
   .panel :global(p code) { font-family: ui-monospace, Consolas, monospace; background: #f3f5f9;
     border: 1px solid #e1e5ee; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
 </style>

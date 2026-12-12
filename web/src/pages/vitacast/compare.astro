@@ -5,7 +5,8 @@ import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import Md from "../../components/Md.astro";
 import pred from "../../data/predictor.json";
 import ev from "../../data/evaluation.json";
-import { MODELS, isChosen } from "../../lib/models";
+import { MODELS, isChosen, hiddenEval } from "../../lib/models";
+import { lCurveSvg, LAMBDA_X_LABEL, LAMBDA_Y_LABEL, POINT_COLOR, CHOSEN_COLOR, type LPt } from "../../lib/lcurve";
 const sc = ev.self_consistency;
 // US deaths: mean |predicted / UNWPP - 1| over the years UNWPP counted, split into calendar years
 // with survey follow-up (seen) and without (not seen: before and after). NaN if not computed.
@@ -67,7 +68,7 @@ const KPIS: Kpi[] = [
 ];
 const score = (k: Kpi, m: (typeof ev.models)[number]) => k.get(m);
 // Only the networks are compared (the life table and Cox model are left out)
-const shown = ev.models.filter((m) => !m.name.startsWith("Life table") && m.name !== "Cox");
+const shown = ev.models.filter((m) => !m.name.startsWith("Life table") && m.name !== "Cox" && !hiddenEval(m as any));
 const bestOf = (k: Kpi) => {
   const vals = cols.map((m) => score(k, m)).filter((x) => Number.isFinite(x));
   return k.better === "low" ? Math.min(...vals) : Math.max(...vals);
@@ -90,64 +91,29 @@ const order = (name: string) => isBoth(name) ? 2e6 : isRegu(name) ? 1e6 + +(name
   : +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0);
 const ranked = [...shown].sort((a, b) => order(a.name) - order(b.name));
 
-// ---- L-curves: accuracy (training cross-entropy) against how much a network assumes, one point per
-// network, joined in order of its knob. Linear axes, so CrossEnt (knob 0) is an ordinary point.
-type LPt = { name: string; label: string; x: number; y: number; color: string; off?: boolean };  // off: not on the line
-const dec = (step: number) => Math.max(0, -Math.floor(Math.log10(step)));
-const niceTicks = (lo: number, hi: number, n = 5) => {
-  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((f) => f * mag).find((s) => s >= raw)!;
-  const out = [];
-  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-12; t += step) out.push(+t.toFixed(10));
-  return { ticks: out, step };
-};
-// flipX: larger x to the left (so "assumes less" is on the left on both curves)
-const lCurveSvg = (pts: LPt[], xLabel: string, xName: string, flipX = false, yLabel = "Reduced Loss") => {
-  const W = 760, H = 380, m = { top: 20, right: 30, bottom: 46, left: 70 };
-  const iw = W - m.left - m.right, ih = H - m.top - m.bottom;
-  const span = (v: number[]) => { const lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.15;
-    return [lo - pad, hi + pad]; };
-  const [x0, x1] = span(pts.map((p) => p.x)), [y0, y1] = span(pts.map((p) => p.y));
-  const sx = (v: number) => (flipX ? (x1 - v) / (x1 - x0) : (v - x0) / (x1 - x0)) * iw, sy = (v: number) => ih - ((v - y0) / (y1 - y0)) * ih;
-  const xt = niceTicks(x0, x1), yt = niceTicks(y0, y1);
-  const grid = yt.ticks.map((t) => `<line x1="0" x2="${iw}" y1="${sy(t)}" y2="${sy(t)}" stroke="#e6e6e6"/>` +
-      `<text x="-8" y="${sy(t)}" class="tick" text-anchor="end" dominant-baseline="middle">${t.toFixed(dec(yt.step))}</text>`).join("") +
-    xt.ticks.map((t) => `<text x="${sx(t)}" y="${ih + 18}" class="tick" text-anchor="middle">${t.toFixed(dec(xt.step))}</text>`).join("");
-  const path = pts.filter((p) => !p.off).map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join("");
-  const dots = pts.map((p) => {
-    const right = sx(p.x) < iw * 0.7;
-    return `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="5" fill="${p.color}"><title>${p.name}: cross-entropy ${p.y.toFixed(4)}, ${xName} ${p.x.toFixed(3)}</title></circle>` +
-      `<text x="${sx(p.x) + (right ? 9 : -9)}" y="${sy(p.y) - 8}" class="pt" style="fill:${p.color}" text-anchor="${right ? "start" : "end"}">${p.label}</text>`;
-  }).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="L-curve"><g transform="translate(${m.left},${m.top})">${grid}` +
-    `<path d="${path}" fill="none" stroke="#13294d" stroke-width="1.5" stroke-dasharray="5 4"/>${dots}` +
-    `<text x="${iw / 2}" y="${ih + 38}" class="axis" text-anchor="middle">${xLabel}</text>` +
-    `<text transform="translate(-54,${ih / 2}) rotate(-90)" class="axis" text-anchor="middle">${yLabel}</text>` +
-    `</g></svg>`;
-};
+// ---- L-curves (lib/lcurve.ts): accuracy (training cross-entropy) against how much a network assumes
 // Points blue; the setting meant for use (lib/models.ts CHOSEN) green
-const POINT_COLOR = "#13294d";
-const CHOSEN_COLOR = "#3a8f6b";
 const chosenName = new Set(MODELS.filter((m) => isChosen(m.id)).map((m) => m.label));
 // Table: one column per family, at its chosen T / lambda (motivated by the L-curves below)
-const FAMILY = (name: string) => name === "CrossEnt" ? "CrossEnt" : isBoth(name) ? "MaxEnt+Regu"
+const FAMILY = (name: string) => name === "CrossEnt" ? "CrossEnt" : isBoth(name) ? "Combined"
   : isRegu(name) ? "Regularized" : "MaxEnt";
 const cols = ranked.filter((m) => m.name === "CrossEnt" || chosenName.has(m.name));
 // Green only for the chosen network that this curve varies: the T-curve marks the chosen T
-// (MaxEnt T = 0.01 at lambda 0, Both T = 0.01 at lambda 0.03; not Regu, its T = 0), the
-// lambda-curve the chosen lambda (Regu lambda = 0.03)
+// (MaxEnt T = 0.01 at lambda 0, Both T = 0.01 at lambda 0.3; not Regu, its T = 0), the
+// lambda-curve the chosen lambda (Regu lambda = 0.3)
 const mark = (p: LPt, ok = (_: string) => true): LPt => (chosenName.has(p.name) && ok(p.name) ? { ...p, color: CHOSEN_COLOR } : p);
-// T-curves, one per lambda (pill switch): lambda 0 = CrossEnt + MaxEnt by T; lambda 0.03 = Regu
-// (lambda 0.03, its T = 0) + Both (T, lambda 0.03) by T
+// T-curves, one per lambda (pill switch): lambda 0 = CrossEnt + MaxEnt by T; lambda 0.3 = Regu
+// (lambda 0.3, its T = 0) + Both (T, lambda 0.3) by T
 const lambdaOf = (name: string) => +(name.match(/λ=([\d.e-]+)/)?.[1] ?? 0);
 const tOf = (name: string) => +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0);
 // y: the network's loss on the TRAINING data (the test data decides nothing) without the term on the curve's own x axis
 // (entropy and influence at the random points). T-curve: cross-entropy + lambda x influence;
 // lambda-curve: cross-entropy - T x entropy. T = lambda = 0: plain cross-entropy.
+// Regu and Both penalise curvature
 const lossT = (m: (typeof ranked)[number]) => m.accuracy.cross_entropy_train
-  + lambdaOf(m.name) * (((m as any).influence as number | undefined) ?? 0);
+  + lambdaOf(m.name) * ((((m as any).curvature) as number | undefined) ?? 0);
 const lossLambda = (m: (typeof ranked)[number]) => m.accuracy.cross_entropy_train - tOf(m.name) * m.entropy.random_points;
-const T_LAMBDAS = [0, 0.03];
+const T_LAMBDAS = [0];  // Combined has only its chosen T, so no T-curve at λ = 0.3
 const tCurvePts = (lam: number): LPt[] => ranked
   .filter((m) => lam === 0 ? !isRegu(m.name) && !isBoth(m.name)
     : m.name === `Regu (λ=${lam})` || (isBoth(m.name) && m.name.includes(`λ=${lam})`)))
@@ -158,16 +124,14 @@ const tCurvePts = (lam: number): LPt[] => ranked
 const tCurves = T_LAMBDAS.map((lam) => { const pts = tCurvePts(lam);
   return { lam, svg: pts.length > 1 ? lCurveSvg(pts, "← assumes less     Entropy over the input space (nats)", "entropy", true)
     : '<p class="note">Not trained yet for this λ.</p>' }; });
-// Regu: against input influence (what it penalises), by lambda (CrossEnt = lambda 0). Not Regu+age or
-// Regu-curv: they penalise something else (age too; curvature), so they are not on the same axis
-const reguPts = ranked.filter((m) => ((isRegu(m.name) && m.name.startsWith("Regu (")) || m.name === "CrossEnt")
-    && (m as any).influence != null)
+// Regu: against curvature (what it penalises), by lambda (CrossEnt = lambda 0)
+const reguPts = ranked.filter((m) => (isRegu(m.name) || m.name === "CrossEnt") && (m as any).curvature != null)
   .sort((a, b) => lambdaOf(a.name) - lambdaOf(b.name))
   .map((m) => { const lam = lambdaOf(m.name);
-    return { name: m.name, label: `λ = ${lam}`, x: (m as any).influence as number,
+    return { name: m.name, label: `λ = ${lam}`, x: (m as any).curvature as number,
       y: lossLambda(m), color: POINT_COLOR }; });
 const reguCurve = reguPts.length > 1
-  ? lCurveSvg((reguPts as LPt[]).map((p) => mark(p)), "← assumes less     Input influence (squared change of the log-odds)", "input influence")
+  ? lCurveSvg((reguPts as LPt[]).map((p) => mark(p)), LAMBDA_X_LABEL, "curvature", false, LAMBDA_Y_LABEL, true)
   : '<p class="note">Not computed yet: rerun scripts/evaluate_models.py.</p>';
 ---
 
@@ -183,7 +147,7 @@ const reguCurve = reguPts.length > 1
           <>
             {/* the model names on every group's line (Fit, Prediction, Assumption) */}
             <tr class="group"><th>{g}</th>
-              {cols.map((m) => <th class="col" title={m.name}>{FAMILY(m.name)}</th>)}</tr>
+              {cols.map((m) => <th class="col" title={m.name.replace(/^Both/, "Combined")}>{FAMILY(m.name)}</th>)}</tr>
             {KPIS.filter((k) => k.group === g).map((k) => (
               <tr>
                 <th class="kpi" title={k.help}><a href={`/vitacast/validation/#${k.tab}`}>{k.label}</a>
@@ -216,9 +180,9 @@ const reguCurve = reguPts.length > 1
     <div class="card lcurve">
       <div class="curve-head">
         <h4>T-curve (MaxEnt)</h4>
-        <div class="pill" id="t-lambda" role="group" aria-label="Regularisation">
+        {tCurves.length > 1 && <div class="pill" id="t-lambda" role="group" aria-label="Regularisation">
           {tCurves.map((c, i) => <button type="button" data-lam={String(c.lam)} aria-pressed={String(i === 0)}>λ = {c.lam}</button>)}
-        </div>
+        </div>}
       </div>
       {tCurves.map((c, i) => <div class="t-curve" data-lam={String(c.lam)} hidden={i !== 0}><Fragment set:html={c.svg} /></div>)}
       <Md name="compare/t-curve" class="note" />

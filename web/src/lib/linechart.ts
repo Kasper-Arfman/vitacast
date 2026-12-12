@@ -23,6 +23,7 @@ export interface Band {
   color: string;
   opacity?: number;  // default 0.15
   legend?: boolean;
+  edges?: boolean;   // thin dashed lines along both edges, in the band's colour
 }
 
 export function lineChart(x: number[], lines: Line[], opts: {
@@ -35,11 +36,20 @@ export function lineChart(x: number[], lines: Line[], opts: {
   // Second y axis on the right, for lines with right: true (its own range, so only shapes compare)
   y2?: { min: number; max: number; label?: string; format?: (v: number) => string; color?: string };
   bands?: Band[];
+  // Labels to the right of the plot at these heights (e.g. what each line's end means), pushed
+  // apart so they never overlap. The chart gets endLabelWidth extra units on the right for them,
+  // so the plot keeps its size: show the SVG that much wider (its width is 760 + endLabelWidth).
+  endLabels?: { y: number; label: string; color?: string }[];
+  endLabelWidth?: number;
+  // Values marked on the plot: a dot at (x, y) with its label beside it (to the right, or left
+  // near the right edge), on a white halo; labels pushed apart vertically so they never overlap
+  pointLabels?: { x: number; y: number; label: string; color?: string }[];
 } = {}): string {
   const { xLabel = "", yLabel = "", yMax = 1, yMin = 0, height = 320, markers = [], shades = [],
     yFormat = (v: number) => `${Math.round(v * 100)}%`, logX = false, y2 } = opts;
-  const width = 760;
-  const m = { top: 16, right: y2 ? 60 : 20, bottom: 42, left: 54 };
+  const extra = opts.endLabels?.length ? opts.endLabelWidth ?? 90 : 0;
+  const width = 760 + extra;
+  const m = { top: 16, right: (y2 ? 60 : 20) + extra, bottom: 42, left: 54 };
   const iw = width - m.left - m.right, ih = height - m.top - m.bottom;
   const pos = logX ? x.filter((v) => v > 0) : x;
   const x0 = pos[0], x1 = pos[pos.length - 1];
@@ -98,8 +108,10 @@ export function lineChart(x: number[], lines: Line[], opts: {
     return runs.map((r) => {
       const top = r.map((i) => `${sx(x[i]).toFixed(1)},${sy(b.hi[i]!).toFixed(1)}`);
       const bottom = r.slice().reverse().map((i) => `${sx(x[i]).toFixed(1)},${sy(b.lo[i]!).toFixed(1)}`);
+      const edge = (pts: string[]) => `<path d="M${pts.join("L")}" fill="none" stroke="${b.color}" stroke-width="1"` +
+        ` stroke-dasharray="4 3"/>`;
       return `<path d="M${[...top, ...bottom].join("L")}Z" fill="${b.color}" fill-opacity="${b.opacity ?? 0.15}" stroke="none">` +
-        `<title>${esc(b.label)}</title></path>`;
+        `<title>${esc(b.label)}</title></path>` + (b.edges ? edge(top) + edge(bottom) : "");
     }).join("");
   }).join("");
 
@@ -130,6 +142,30 @@ export function lineChart(x: number[], lines: Line[], opts: {
   const legend = `<div class="legend">${bandLegend}${lines.filter((l) => l.legend !== false).map((l) =>
     `<span><i style="background:${l.color};opacity:${l.opacity ?? 1}${l.points ? ";border-radius:50%" : ""}"></i>${esc(l.label)}${y2 ? (l.right ? " (right axis)" : " (left axis)") : ""}</span>`).join("")}</div>`;
 
+  // End labels: in height order, each at least GAP below the previous, then shifted back up
+  // as a block if the last one ran past the bottom
+  const GAP = 13;
+  const ends = (opts.endLabels ?? []).map((e) => ({ ...e, at: sy(e.y) })).sort((a, b) => a.at - b.at);
+  ends.forEach((e, i) => { if (i && e.at < ends[i - 1].at + GAP) e.at = ends[i - 1].at + GAP; });
+  const over = ends.length ? ends[ends.length - 1].at - ih : 0;
+  if (over > 0) ends.forEach((e) => { e.at -= over; });
+  const endSvg = ends.map((e) =>
+    `<text x="${iw + 8}" y="${e.at.toFixed(1)}" class="mark" dominant-baseline="middle"` +
+    `${e.color ? ` style="fill:${e.color}"` : ""}>${esc(e.label)}</text>`).join("");
+
+  const pts = (opts.pointLabels ?? []).map((pl) => ({ ...pl, px: sx(pl.x), py: sy(pl.y), at: sy(pl.y) }))
+    .sort((a, b) => a.py - b.py);
+  pts.forEach((pl, i) => { if (i && pl.at < pts[i - 1].at + GAP) pl.at = pts[i - 1].at + GAP; });
+  const pOver = pts.length ? pts[pts.length - 1].at - (ih - 4) : 0;
+  if (pOver > 0) pts.forEach((pl) => { pl.at -= pOver; });
+  const pointSvg = pts.map((pl) => {
+    const left = pl.px > iw - 60, tx = pl.px + (left ? -7 : 7);
+    return `<circle cx="${pl.px.toFixed(1)}" cy="${pl.py.toFixed(1)}" r="3" fill="${pl.color ?? "#13294d"}" stroke="#fff" stroke-width="1"/>` +
+      `<text x="${tx.toFixed(1)}" y="${pl.at.toFixed(1)}" class="point-label" dominant-baseline="middle"` +
+      ` text-anchor="${left ? "end" : "start"}" paint-order="stroke" stroke="#fff" stroke-width="3"` +
+      ` style="fill:${pl.color ?? "#13294d"}">${esc(pl.label)}</text>`;
+  }).join("");
+
   return legend + `<svg viewBox="0 0 ${width} ${height}" role="img">` +
-    `<g transform="translate(${m.left},${m.top})">${shade}${grid}${bandSvg}${marks}${paths}${axes}</g></svg>`;
+    `<g transform="translate(${m.left},${m.top})">${shade}${grid}${bandSvg}${marks}${paths}${axes}${endSvg}${pointSvg}</g></svg>`;
 }

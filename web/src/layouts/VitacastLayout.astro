@@ -5,8 +5,13 @@ const { title } = Astro.props;
 
 // Tab order (TODO.md). A tab with `sub` links to its first sub-tab and shows the others below.
 type Tab = { href: string; label: string; sub?: { href: string; label: string }[] };
+// Forecast first: it is the main page (/vitacast/)
 const tabs: Tab[] = [
-  { href: "/vitacast/", label: "Guide" },
+  { href: "/vitacast/", label: "Forecast", sub: [
+    { href: "/vitacast/", label: "Individual age" },
+    { href: "/vitacast/trends/", label: "Population age" },
+  ] },
+  { href: "/vitacast/guide/", label: "How it Works" },
   { href: "/vitacast/explore/", label: "Data" },
   { href: "/vitacast/model/", label: "Models" },
   { href: "/vitacast/training/", label: "Training", sub: [
@@ -15,10 +20,6 @@ const tabs: Tab[] = [
   ] },
   { href: "/vitacast/validation/", label: "Validation" },
   { href: "/vitacast/compare/", label: "Compare models" },
-  { href: "/vitacast/forecast/", label: "Forecast", sub: [
-    { href: "/vitacast/forecast/", label: "Individual age" },
-    { href: "/vitacast/trends/", label: "Population age" },
-  ] },
 ];
 const path = Astro.url.pathname.replace(/\/?$/, "/");
 const isActive = (t: Tab) => t.sub ? t.sub.some((s) => s.href === path) : t.href === path;

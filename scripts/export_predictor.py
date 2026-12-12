@@ -35,6 +35,16 @@ def income_deciles(train: pd.DataFrame) -> list[float]:
     return [round(float(v), 4) for v in train["income_poverty_ratio"].quantile(np.arange(0.05, 1, 0.1))]
 
 
+def income_median(train: pd.DataFrame) -> float:
+    """The median income ratio of the training participants: half have less, half more."""
+    return round(float(train["income_poverty_ratio"].median()), 1)
+
+
+def income_top_share(train: pd.DataFrame) -> int:
+    """Percent of the training participants at the income cap (5 or more): the wealthiest group."""
+    return round(100 * float((train["income_poverty_ratio"] >= 5).mean()))
+
+
 def trend_python(nn_model, deciles: list[float], age: int, sex, income, year: int, cohort: bool) -> float:
     """Expected age at death at `age` in calendar year `year`. Period: every later age at that
     year's risk. Cohort: every later age at the risk of the year it is reached (own birth year).
@@ -141,6 +151,8 @@ def export_network(key: str, nn_model, train: pd.DataFrame, models: dict) -> Non
         "pooled_hazard": pooled_hazard(nn_model, train, models),
         "sex_counts": [sex_counts.get(0, 0), sex_counts.get(1, 0)],  # [women, men]
         "income_deciles": deciles,
+        "income_median": income_median(train),  # the Forecast tab's income slider marks it
+        "income_top_share": income_top_share(train),  # % at 5+: marked "top N%" on the slider
         "income_range": [float(train["income_poverty_ratio"].min()), float(train["income_poverty_ratio"].max())],
         "references": refs,
         "trend_years": list(TREND_YEARS),

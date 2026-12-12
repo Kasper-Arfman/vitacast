@@ -1,24 +1,36 @@
 ---
-label: Regularized
+label: 2. Prediction
 order: 2
 ---
 
-## Description
-This approach fits the data, but keeps the effect of each input small and smooth (regularization). An input (sex, income, birth year) only moves the predicted risk where the data pay for it; where the data say nothing, its effect fades instead of extrapolating a pattern. This protects the model against chasing noise, so it predicts better on people it has not seen. Age is left free: the age curve is learned from the data as it is.
+## 2. Prediction - Regularized model
+The previous model (fit) is good at describing data it has seen, but it does not learn to extrapolate. To make meaningful predictions, a model needs to identify and distinguish patterns (trends) from noise. The second model, presented here, therefore fits the data as before but in addition rewards **smoothness**: If the data show a linear trend, our model should assume that this line continues where the data runs out, rather than bending away immediately.
 
 
-## Minimizes
-The cross-entropy (see CrossEnt), plus a penalty for input influence,
-`loss = cross-entropy + λ × input influence`,
-where
-- `cross-entropy`: `float`\
-  − log P, as in CrossEnt.
-- `input influence`: `float`\
-  How strongly the inputs move the risk: the squared change of the log-odds of the yearly risk when one input changes a little (sex: from female to male), averaged over all inputs and ages. Measured at {{maxent_points}} random points spread uniformly over the input space, including birth years up to 2050 that the forecasts need.
-- `λ`: `float` (≥ 0)\
-  Weighing factor that balances model fidelity (CrossEnt) and smoothness. Larger λ gives flatter effects of the inputs.
+**Curvature**\
+Say the risk of dying at 90 fell steadily for every decade of birth from 1900 to 1950. The Fit model is free to do anything after 1950: level off, drop sharply or rise again. Such bends are measured by the curvature: the second derivative of the risk, which is 0 for a straight line and grows the more sharply the line bends. We measure curvature across age, income and birth year, at {{maxent_points}} random points spread over all inputs, including regions where we have no data but would like to make predictions (*e.g.* the year 2050). Adding the curvature to the cross-entropy, weighed by a factor `λ`, gives the loss function
 
+```
+loss = −log P  +  λ × curvature
+```
 
-## Remarks
-- Does not make the predictions wider by itself: it can still be confident about the age curve. MaxEnt+Regu adds the entropy reward on top.
-- Identical to CrossEnt when λ = 0. The λ-curve on the [Compare](/vitacast/compare/) tab shows where flattening starts to cost; we use λ = 0.03.
+A larger `λ` gives straighter trends, at the cost of a slightly worse fit. An appropriate value should balance this tradeoff, which we test empirically using a `λ`-curve (see [Training](/vitacast/training/?model=regu#lcurve-box)). Adding a smoothness-term into the loss function is known as **regularization**.
+
+If you would like to know how curvature is measured exactly, see the spoiler-box below.
+
+<details>
+<summary>How is the curvature computed?</summary>
+
+The curvature is computed on the log-odds of dying, `L = log(p / (1 − p))`, not on the risk `p` itself. Mortality roughly doubles every 8 years of age (Gompertz law). On the log-odds scale this is a straight line, so the normal rise of risk with age is not penalized.
+
+Take three points a step `δ` apart: `L(x − δ)`, `L(x)` and `L(x + δ)`. If the middle one lies on the straight line through the outer two, then `L(x + δ) − 2·L(x) + L(x − δ) = 0`. The further the middle one sits off that line, the larger this value becomes; divided by `δ²`, it is the second derivative. For example, log-odds of −3, −2 and −1 lie on a line (curvature 0), but −3, −2 and −2 do not: the line levels off.
+
+Squaring makes bends upwards and downwards count alike, and makes sharp bends cost far more than gentle ones. Averaged over the inputs `j` (age, income and birth year), the random points `x` and all ages:
+
+```
+curvature = mean over j, x, age of  [ (L(x + δⱼ) − 2·L(x) + L(x − δⱼ)) / δⱼ² ]²
+```
+
+The step `δⱼ` is 10 years for age and half a standard deviation for income and birth year. Such wide steps measure the overall shape of a curve, not the small kinks every network of this kind has. Sex has only two values, so it cannot bend and is left free.
+
+</details>

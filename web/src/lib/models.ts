@@ -7,6 +7,14 @@ import type { PredictorData } from "./predictor";
 type Data = PredictorData & typeof standard;
 export type Model = { id: string; label: string; data: Data };
 
+// Trained networks kept on disk but left off the whole site (their files stay; remove an id
+// here to show it again)
+export const HIDDEN_IDS = new Set(["regu_0.0003", "regu_0.003", "regu_0.03",
+  // Combined: only the chosen T and λ (both_0.01_0.3) is shown; the other T's were its T-curve
+  "both_0.001_0.3", "both_0.03_0.3", "both_0.1_0.3", "both_0.3_0.3", "both_1_0.3"]);
+/** An evaluation.json entry belongs to a hidden network (its model_file is "<id>:<stamp>") */
+export const hiddenEval = (m: { model_file?: string }) => HIDDEN_IDS.has((m.model_file ?? "").split(":")[0]);
+
 const files = import.meta.glob<Data>("../data/predictor*.json", { eager: true, import: "default" });
 // Max-entropy temperature from the label ("... T=0.01)"); the standard network has T = 0
 // Regu (regularised, "λ=...") after them, by lambda
@@ -14,6 +22,7 @@ const temperature = (label: string) => label.startsWith("Both") ? 2e6 : label.st
   ? 1e6 + +(label.match(/λ=([\d.e-]+)/)?.[1] ?? 0) : +(label.match(/T=([\d.e-]+)/)?.[1] ?? 0);
 export const MODELS: Model[] = Object.values(files)
   .map((d) => ({ id: d.model_id ?? "standard", label: d.model_label ?? "CrossEnt", data: d }))
+  .filter((m) => !HIDDEN_IDS.has(m.id))
   .sort((a, b) => temperature(a.label) - temperature(b.label));  // standard first, then by increasing T
 
 const KEY = "vitacast-model";
@@ -29,13 +38,15 @@ export const FAMILIES = [
   { key: "crossent", label: "CrossEnt", match: (id: string) => id === "standard" },
   { key: "maxent", label: "MaxEnt", match: (id: string) => id === "maxent" || id.startsWith("maxent_") },
   { key: "regu", label: "Regularized", match: (id: string) => id.startsWith("regu_") },
-  { key: "both", label: "MaxEnt+Regu", match: (id: string) => id.startsWith("both_") },
+  { key: "both", label: "Combined", match: (id: string) => id.startsWith("both_") },
 ];
 // The family we recommend: marked "(best)" in the model boxes
 export const BEST_FAMILY = "both";
-export const CHOSEN: Record<string, string> = { maxent: "maxent_0.01", regu: "regu_0.03", both: "both_0.01_0.03" };
+export const CHOSEN: Record<string, string> = { maxent: "maxent_0.01", regu: "regu_0.3", both: "both_0.01_0.3" };
 export const isChosen = (id: string) => Object.values(CHOSEN).includes(id);
 const familyOf = (id: string) => FAMILIES.find((f) => f.match(id)) ?? FAMILIES[0];
+/** The name shown for a network: its family (CrossEnt, MaxEnt, Regularized, Combined) */
+export const familyName = (id: string | undefined) => familyOf(id ?? "standard").label;
 // The setting from the id: maxent = T 0.1, maxent_<T>, regu_<λ>, both_<T>_<λ>
 const setting = (id: string): { text: string; sort: number } => {
   if (id === "maxent") return { text: "T = 0.1", sort: 0.1 };
@@ -71,9 +82,27 @@ export function modelPicker(first: HTMLSelectElement, ids: string[], onChange: (
     second.hidden = key === "crossent";
     return opts;
   };
-  const pick = (id: string) => { localStorage.setItem(KEY, id); onChange(id); };
+  // The URL names the model shown (?model=<family> for its chosen setting, or ?model=<id>), so a
+  // link can open a page on a given model and the address always matches the page
+  const toUrl = (id: string) => {
+    const f = familyOf(id).key;
+    const url = new URL(location.href);
+    url.searchParams.set("model", CHOSEN[f] === id || (f === "crossent" && id === "standard") ? f : id);
+    try { history.replaceState(null, "", url); } catch { /* e.g. a page opened from disk */ }
+  };
+  const fromUrl = (p: string | null): string | null => {
+    if (!p) return null;
+    if (ids.includes(p)) return p;
+    const f = FAMILIES.find((x) => x.key === p);
+    const opts = f ? ids.filter(f.match) : [];
+    return opts.includes(CHOSEN[p]) ? CHOSEN[p] : opts[0] ?? null;
+  };
+  const pick = (id: string) => { localStorage.setItem(KEY, id); toUrl(id); onChange(id); };
   const stored = localStorage.getItem(KEY);
-  const start = stored && ids.includes(stored) ? stored : ids.includes("standard") ? "standard" : ids[0];
+  const linked = fromUrl(new URLSearchParams(location.search).get("model"));
+  const start = linked ?? (stored && ids.includes(stored) ? stored : ids.includes("standard") ? "standard" : ids[0]);
+  if (linked) localStorage.setItem(KEY, linked);  // a linked model becomes the choice on the other tabs too
+  toUrl(start);
   first.value = familyOf(start).key;
   fill(first.value);
   second.value = start;

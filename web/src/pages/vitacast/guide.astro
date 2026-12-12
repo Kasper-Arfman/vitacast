@@ -1,0 +1,18 @@
+---
+// How it Works (the Guide). Text: web/src/content/guide/guide.md
+import VitacastLayout from "../../layouts/VitacastLayout.astro";
+import Md from "../../components/Md.astro";
+---
+
+<VitacastLayout title="How it Works">
+  <Md name="guide/guide" class="guide" />
+</VitacastLayout>
+
+<style>
+  .guide { max-width: 720px; }
+  .guide :global(h2) { color: #13294d; margin: 28px 0 0; font-size: 1.3em; }
+  .guide :global(h2:first-child) { margin-top: 0; }
+  .guide :global(ul), .guide :global(ol) { padding-left: 22px; }
+  .guide :global(li) { margin-bottom: 4px; }
+  .guide :global(strong) { color: #13294d; }
+</style>

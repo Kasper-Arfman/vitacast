@@ -30,9 +30,11 @@ const e = ev as any;
     <div class="card">
       <h3 class="chart-title" id="fit-title"></h3>
       <div class="pill" data-chart="fit" role="group" aria-label="Chart">
-        <button type="button" data-view="survival" aria-pressed="true">Survival</button>
+        <button type="button" data-view="sex" aria-pressed="true">Sex</button>
+        <button type="button" data-view="income" aria-pressed="false">Income</button>
+        <button type="button" data-view="birth_year" aria-pressed="false">Birth year</button>
+        <button type="button" data-view="survival" aria-pressed="false">Survival</button>
         <button type="button" data-view="risk" aria-pressed="false">Risk</button>
-        <button type="button" data-view="error" aria-pressed="false">Error over time</button>
       </div>
       <div id="fit-chart" class="chart"></div>
       <p class="note" id="fit-note"></p>
@@ -47,11 +49,13 @@ const e = ev as any;
     <div class="card">
       <h3 class="chart-title" id="prediction-title"></h3>
       <div class="pill" data-chart="prediction" role="group" aria-label="Chart">
-        <button type="button" data-view="survival" aria-pressed="true">Survival</button>
-        <button type="button" data-view="risk" aria-pressed="false">Risk</button>
-        <button type="button" data-view="error" aria-pressed="false">Error over time</button>
-        <button type="button" data-view="lifeExpectancy" aria-pressed="false">US life expectancy</button>
+        <button type="button" data-view="lifeExpectancy" aria-pressed="true">US life expectancy</button>
         <button type="button" data-view="deaths" aria-pressed="false">US deaths</button>
+        <button type="button" data-view="sex" aria-pressed="false">Sex</button>
+        <button type="button" data-view="income" aria-pressed="false">Income</button>
+        <button type="button" data-view="birth_year" aria-pressed="false">Birth year</button>
+        <button type="button" data-view="survival" aria-pressed="false">Survival</button>
+        <button type="button" data-view="risk" aria-pressed="false">Risk</button>
       </div>
       <div id="prediction-chart" class="chart"></div>
       <p class="note" id="prediction-note"></p>
@@ -82,11 +86,12 @@ const e = ev as any;
 <script>
   import ev from "../../data/evaluation.json";
   import unData from "../../data/un_us_life_expectancy.json";
-  import { MODELS, FAMILIES, modelPicker } from "../../lib/models";
+  import { MODELS, FAMILIES, modelPicker, hiddenEval } from "../../lib/models";
   import { Trends, predictSurvival } from "../../lib/predictor";
   import { lineChart } from "../../lib/linechart";
   import { groupedBarChart } from "../../lib/barchart";
   import { COLORS } from "../../lib/trainingReport";
+  import { fitChart, type FitByGroup, type ByX, type Factor } from "../../lib/fitCharts";
 
   // ---- Tabs (remembered in the address: #fit, #prediction, #assumption)
   const tabBtns = [...document.querySelectorAll<HTMLButtonElement>(".subtabs button")];
@@ -111,11 +116,11 @@ const e = ev as any;
     reliability: Record<string, Bin[]>; survival_by_age: Record<string, Group>; entropy_people: number;
   };
   type EvModel = { name: string; fit?: Split; prediction?: Split;
-    entropy: { test_people: number; random_points: number }; influence?: number;
+    entropy: { test_people: number; random_points: number }; influence?: number; curvature?: number;
     overfitting: { gap: number } };
   const E = ev as any;
   const HIDDEN = new Set(["Cox"]);  // off this page for now (its code stays)
-  const all = (E.models as EvModel[]).filter((m) => !HIDDEN.has(m.name));
+  const all = (E.models as EvModel[]).filter((m) => !HIDDEN.has(m.name) && !hiddenEval(m as any));
   // The trained networks (as offered on the other tabs); an older evaluation may name others
   const nets = all.filter((m) => MODELS.some((x) => x.label === m.name));
   const shown = nets.length ? nets : all;
@@ -200,6 +205,10 @@ const e = ev as any;
         { label: "Random inputs", value: (m) => m.influence, fmt: f3, dir: "low",
           what: "How strongly sex, income and birth year move the predicted risk (squared change of the log-odds), at the same random inputs." },
       ]],
+      ["Curvature (lower = straighter)", [
+        { label: "Random inputs", value: (m) => m.curvature, fmt: f3, dir: "low",
+          what: "How strongly the predicted risk bends in age, income and birth year (squared second derivative of the log-odds), at the same random inputs. What Regularized penalises." },
+      ]],
     ],
   };
   // Rank among the networks, compared as displayed (ties share a rank)
@@ -273,14 +282,6 @@ const e = ev as any;
             return { label: `within ${y} years`, y: x.map((p) => at.get(p) ?? null), color: COLORS[i], points: true };
           }),
         ], { xLabel: "Predicted risk of dying (%)", yLabel: "Observed share that died", yMin: 0, yMax: Math.min(1, up(top)), height: 340 });
-      } },
-    error: { note: "Squared error of the predicted chance to be alive, by years after the exam (lower = better). Further ahead is harder to predict.",
-      draw: (m) => {
-        const b = m[set]?.brier;
-        if (!b) return MISSING;
-        return lineChart(E.brier_years, [{ label: "squared error", y: b, color: COLORS[0] }],
-          { xLabel: "Years after the exam", yLabel: "Squared error", yMin: 0, yMax: Math.ceil(Math.max(...b) * 120) / 100,
-            yFormat: (x: number) => x.toFixed(2), height: 340 });
       } },
   });
 
@@ -409,7 +410,7 @@ const e = ev as any;
     return lineChart(births, [
       ...(ref ? [{ label: "CrossEnt (no penalty)", y: ref, color: REF_GREY, dashed: true }] : []),
       { label: FAMILIES.find((f) => f.match(id))?.label ?? m.name, y, color: COLORS[0], dashed: true },
-    ], { xLabel: "Birth year", yLabel: "Spread of age at death (years)", height: 340,
+    ], { xLabel: "Birth year", yLabel: "Uncertainty in age-at-death (years)", height: 340,
       yMin: 0, yMax: fixedTop(80, vals),
       yFormat: (x: number) => x.toFixed(0),
       shades: [{ from: BIRTH[0], to: b0, label: "no training data" }, { from: b1, to: BIRTH[1], label: "no training data" }] });
@@ -431,15 +432,36 @@ const e = ev as any;
     return groupedBarChart(PLACES, [
       ...(ref && ref !== m ? [{ name: "CrossEnt (no penalty)", values: placeSpread(ref), color: REF_GREY }] : []),
       { name: fam, values: placeSpread(m), color: COLORS[0] }],
-      { y: "Spread of age at death (years)" }, 340, fixedTop(60, [...placeSpread(m), ...(ref ? placeSpread(ref) : [])]));
+      { y: "Uncertainty in age-at-death (years)" }, 340, fixedTop(60, [...placeSpread(m), ...(ref ? placeSpread(ref) : [])]));
   };
 
+  // Sex, income and birth year: as on the Training tab, for the training people (Fit) or the
+  // test people (Prediction). Only these keys of each training[_<id>].json are loaded.
+  const keyed = <T,>(files: Record<string, T>) => Object.fromEntries(Object.entries(files)
+    .map(([file, v]) => [file.match(/training_(.+)\.json$/)?.[1] ?? "standard", v]));
+  const FIT_DATA = {
+    fit: { group: keyed(import.meta.glob<FitByGroup>("../../data/training*.json", { eager: true, import: "fit_by_group" })),
+           x: keyed(import.meta.glob<Record<string, ByX>>("../../data/training*.json", { eager: true, import: "fit_by_x" })) },
+    prediction: { group: keyed(import.meta.glob<FitByGroup>("../../data/training*.json", { eager: true, import: "fit_by_group_test" })),
+                  x: keyed(import.meta.glob<Record<string, ByX>>("../../data/training*.json", { eager: true, import: "fit_by_x_test" })) },
+  };
+  const FACTOR_NOTE: Record<Factor, string> = {
+    sex: "Risk of dying within a year of age (log scale) by sex. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people. Shaded: ages without data.",
+    income: "Risk of dying within a year (log scale) by household income, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
+    birth_year: "Risk of dying within a year (log scale) by birth year, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
+  };
+  const factorCharts = (set: "fit" | "prediction", who: string): Record<string, Chart> =>
+    Object.fromEntries((["sex", "income", "birth_year"] as Factor[]).map((f) => [f, {
+      note: FACTOR_NOTE[f].replace("{who}", who),
+      draw: (m: EvModel) => { const id = idOf(m.name) ?? ""; return fitChart(f, FIT_DATA[set].group[id], FIT_DATA[set].x[id]); } }]));
+
   const CHARTS: Record<string, Record<string, Chart>> = {
-    fit: splitCharts("fit", "training people"),
+    fit: { ...factorCharts("fit", "training people"), ...splitCharts("fit", "training people") },
     prediction: {
+      ...factorCharts("prediction", "test people"),
       ...splitCharts("prediction", "test people"),
       lifeExpectancy: { draw: lifeExpectancy, whenLabel: "Network trained", when: (m) => MODELS.find((x) => x.label === m.name)?.data.meta?.generated_at, note: "Life expectancy of the whole US population (both sexes, weighted by UNWPP's population) by calendar year, the official (period) way: one year's death rates applied for the rest of life. Shaded: the range the network predicts, where the middle 80% of that population would die (10% die before the lower edge, 10% after the upper edge); light dots: the same range from UNWPP. Grey: years without any survey follow-up, where the network extrapolates." },
-      deaths: { draw: deaths, when: () => sc.generated_at ?? E.meta?.generated_at, note: "Deaths the network expects among the real US population of each year: UNWPP's population by age and sex, times the network's yearly risk for someone of that age, sex and birth year (income unknown: averaged over the income deciles). UNWPP publishes the population up to 2023." },
+      deaths: { draw: deaths, when: () => sc.generated_at ?? E.meta?.generated_at, note: `Deaths the network expects among the real US population of each year: UNWPP's population by age and sex, times the network's yearly risk for someone of that age, sex and birth year (income unknown: averaged over the income deciles). UNWPP publishes the population up to ${(sc as any).projected_from ?? 2023}; after that the population is projected with the network itself: each year everyone gets a year older, thinned by the network's risk, and UNWPP's projected births join (migration left out).` },
 
     },
     assumption: {
@@ -455,7 +477,7 @@ const e = ev as any;
   const idOf = (name: string) => MODELS.find((x) => x.label === name)?.id;
   let pickedId = "standard";
   const current = () => shown.find((m) => idOf(m.name) === pickedId) ?? shown[0];
-  const view: Record<string, string> = { fit: "survival", prediction: "survival", assumption: "places" };
+  const view: Record<string, string> = { fit: "sex", prediction: "lifeExpectancy", assumption: "places" };
   // Which people the chart is about, so the reader knows what they are looking at
   const chartTitle = (tab: string, v: string) =>
     tab === "fit" ? "Training data"
@@ -515,7 +537,7 @@ const e = ev as any;
   .metrics :global(.rank) { white-space: nowrap; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
   .chart :global(.tick) { font-size: 12px; fill: #666; }
-  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.axis), .chart :global(.axis-label) { font-size: 12px; fill: #333; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
   .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
   .chart :global(.legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }

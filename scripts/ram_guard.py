@@ -9,7 +9,8 @@ memory, Windows can page it out, nothing is lost) and resumes them once RESUME_G
 so a short spike from another program only pauses the run. Only if free memory stays below
 KILL_GB for KILL_AFTER seconds while paused (the run itself is too big, the machine would hang)
 are they stopped, with "STOPPED" in the log. Ends with the parent job (or Ctrl+C), resuming
-anything it paused.
+anything it paused. With --parent it only ever touches that job's own processes (its
+descendants), so two jobs side by side never pause each other's runs.
 """
 
 import argparse
@@ -24,13 +25,21 @@ EVERY = 3                        # seconds between checks
 GB = 1024 ** 3
 
 
-def targets(patterns: list[str]) -> list[psutil.Process]:
-    """The running Python processes whose command line names one of the scripts."""
+def targets(patterns: list[str], parent: int | None = None) -> list[psutil.Process]:
+    """The running Python processes whose command line names one of the scripts; with parent,
+    only those started by that job (its descendants)."""
     out = []
-    for p in psutil.process_iter(["name", "cmdline"]):
+    if parent is not None:
         try:
-            cmd = " ".join(p.info["cmdline"] or [])
-            if p.pid != os.getpid() and "python" in (p.info["name"] or "").lower() and any(s in cmd for s in patterns):
+            procs = psutil.Process(parent).children(recursive=True)
+        except psutil.NoSuchProcess:
+            return []
+    else:
+        procs = psutil.process_iter()
+    for p in procs:
+        try:
+            cmd = " ".join(p.cmdline() or [])
+            if p.pid != os.getpid() and "python" in (p.name() or "").lower() and any(s in cmd for s in patterns):
                 out.append(p)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
@@ -54,7 +63,7 @@ def main() -> None:
     paused, low_since, peak = [], None, 0.0
     try:
         while args.parent is None or psutil.pid_exists(args.parent):
-            procs = targets(args.match)
+            procs = targets(args.match, args.parent)
             used = sum(p.memory_info().rss for p in procs if p.is_running()) / GB
             peak = max(peak, used)
             free = psutil.virtual_memory().available / GB

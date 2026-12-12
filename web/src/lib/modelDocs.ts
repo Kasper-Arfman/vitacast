@@ -41,7 +41,8 @@ export async function modelDocs(): Promise<ModelDoc[]> {
     const name = path.split("/").pop()!.replace(/\.md$/, "");
     const label = mod.frontmatter.label ?? name;
     return {
-      id: label.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      // "2. Prediction" -> "prediction": the tab's address (/vitacast/model/#prediction)
+      id: label.replace(/^\d+\.\s*/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       label,
       order: mod.frontmatter.order ?? Infinity,
       html: fill(await mod.compiledContent(), path),
