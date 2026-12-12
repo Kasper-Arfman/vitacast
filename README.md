@@ -5,6 +5,8 @@ and household income. It does this with neural survival models trained on public
 surveys and national death records. Everything is explained and checked on an interactive
 website, and the trained network runs in the browser.
 
+**Try it: [vitacast.kasper-arf.workers.dev](https://vitacast.kasper-arf.workers.dev/vitacast/?model=both)**
+
 ![The Forecast tab: a 1985-born man with income 2.4× the poverty line. Median age at death 86, 80% range 65–103.](assets/forecast.png)
 
 *The Forecast tab. The model returns a full probability distribution over the age at death, not
@@ -34,7 +36,9 @@ a single number.*
 
 ## The website
 
-The site is built with Astro. Each tab answers one question:
+The site is live at [vitacast.kasper-arf.workers.dev](https://vitacast.kasper-arf.workers.dev/vitacast/?model=both).
+It is built with Astro and hosted on Cloudflare, which redeploys it on every push to `main`. Each
+tab answers one question:
 
 | Tab | What it shows |
 |---|---|
