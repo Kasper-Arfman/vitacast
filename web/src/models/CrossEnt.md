@@ -8,7 +8,7 @@ The first model simply aims to describe the training data as accurately as possi
 
 
 **Maximum likelihood**\
-The network outputs `p`; the probability that a person dies within the year. Imagine the model estimates that `p = 10%` for a 90-year-old person, and that our survey includes two 90-year-old participants: one died, one survived. The likelihood of this outcome is `10% × (1 - 10%) = 0.09`. Extending this idea, the likelihood over *all* the data, `P`, is given by the product `P = P₁ × P₂ × …` (where `P_i = p` if the person died, `1 − p` if they survived). A product of millions of numbers below 1 is impractically small, so we take its logarithm, which turns it into a sum: `log(P₁ × P₂ × …) = log P₁ + log P₂ + …`. Maximizing `log(P)` is the same as minimizing `-log(P)`, hence the loss function becomes:
+The network outputs `p`; the probability that a person dies within the year. Imagine the model estimates that `p = 10%` for a 90-year-old person, and that our survey includes two 90-year-old participants: one died, one survived. The likelihood of this outcome is `10% × (1 - 10%) = 0.09`. Generalizing this idea, the likelihood over *all* the data, `P`, is given by the product `P = P₁ × P₂ × …` (where `Pᵢ` is `p` if the person died, `1 − p` if they survived). A product of millions of numbers below 1 is impractically small, so we take its logarithm, which turns it into a sum: `log(P₁ × P₂ × …) = log P₁ + log P₂ + …`. Maximizing `log(P)` is the same as minimizing `-log(P)`, hence the loss function becomes:
 
 ```
 loss = −log P

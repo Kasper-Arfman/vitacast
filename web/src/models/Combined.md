@@ -10,4 +10,4 @@ Prediction and Assumption each fix a different weakness of the Fit model: Regula
 loss = − log P + λ × curvature − T × entropy
 ```
 
-with `T = 0.01` as in the Assumption model, and `λ = 0.1`: smoother than the Prediction model (`λ = 0.01`), which pays off where the model extrapolates.
+with `T = 0.01` as in the Assumption model, and `λ = 0.1` as in the Prediction model.

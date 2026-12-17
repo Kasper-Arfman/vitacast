@@ -4,7 +4,7 @@ order: 2
 ---
 
 ## 2. Prediction - Regularized model
-The previous model (fit) is good at describing data it has seen, but it does not learn to extrapolate. To make meaningful predictions, a model needs to identify and distinguish patterns (trends) from noise. The second model, presented here, therefore fits the data as before but in addition rewards **smoothness**: If the data show a linear trend, our model should assume that this line continues where the data runs out, rather than bending away immediately.
+The previous model (fit) is good at describing data it has seen, but it does not learn to interpolate or extrapolate. To make meaningful predictions, a model needs to identify and distinguish patterns (trends) from noise. The second model, presented here, therefore fits the data as before but in addition rewards **smoothness**: If the data show a linear trend, our model should assume that this line continues where the data runs out, rather than bending away immediately.
 
 
 **Curvature**\
@@ -21,16 +21,12 @@ If you would like to know how curvature is measured exactly, see the spoiler-box
 <details>
 <summary>How is the curvature computed?</summary>
 
-The curvature is computed on the log-odds of dying, `L = log(p / (1 − p))`, not on the risk `p` itself. Mortality roughly doubles every 8 years of age (Gompertz law). On the log-odds scale this is a straight line, so the normal rise of risk with age is not penalized.
-
-Take three points a step `δ` apart: `L(x − δ)`, `L(x)` and `L(x + δ)`. If the middle one lies on the straight line through the outer two, then `L(x + δ) − 2·L(x) + L(x − δ) = 0`. The further the middle one sits off that line, the larger this value becomes; divided by `δ²`, it is the second derivative. For example, log-odds of −3, −2 and −1 lie on a line (curvature 0), but −3, −2 and −2 do not: the line levels off.
-
-Squaring makes bends upwards and downwards count alike, and makes sharp bends cost far more than gentle ones. Averaged over the inputs `j` (age, income and birth year), the random points `x` and all ages:
+Suppose we want to measure the curvature of a function `f(x)`. We can do this using three points a step `δ` apart: `f(x − δ)`, `f(x)` and `f(x + δ)`. If the middle one lies on the straight line through the outer two, then `f(x + δ) − 2·f(x) + f(x − δ) = 0`. The further the middle one sits off that line, the larger this value becomes. To measure curvature in a way that does not depend on the choice of `δ`, we further need to divide by `δ²`. Hence, we end up with the following expression for the curvature:
 
 ```
-curvature = mean over j, x, age of  [ (L(x + δⱼ) − 2·L(x) + L(x − δⱼ)) / δⱼ² ]²
+curvature = [ (f(x + δ) − 2·f(x) + f(x − δ)) / δ² ]²
 ```
 
-The step `δⱼ` is 10 years for age and half a standard deviation for income and birth year. Such wide steps measure the overall shape of a curve, not the small kinks every network of this kind has. Sex has only two values, so it cannot bend and is left free.
+Squaring makes bends upwards and downwards count alike, and makes sharp bends cost far more than gentle ones.
 
 </details>

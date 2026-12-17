@@ -42,7 +42,7 @@ export const FAMILIES = [
 ];
 // The family we recommend: marked "(best)" in the model boxes
 export const BEST_FAMILY = "both";
-export const CHOSEN: Record<string, string> = { crossent: "standard", maxent: "maxent_0.01", regu: "regu_0.01", both: "both_0.01_0.1" };
+export const CHOSEN: Record<string, string> = { crossent: "standard", maxent: "maxent_0.01", regu: "regu_0.1", both: "both_0.01_0.1" };
 /** The model shown until the visitor picks one: the best family at its chosen setting */
 export const defaultId = (ids: string[]) =>
   [CHOSEN[BEST_FAMILY], "standard"].find((id) => ids.includes(id)) ?? ids[0];

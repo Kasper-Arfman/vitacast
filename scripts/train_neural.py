@@ -68,7 +68,7 @@ MAXENT_EXTRA_T = (1, 0.3, 0.03, 0.01, 0.001)  # more maximum-entropy networks, t
 # --retrain all). Left out on purpose: lambda 0.0003, 0.003, 0.03 and Combined at any T but 0.01
 # (HIDDEN_IDS in web/src/lib/models.ts).
 REGU_LAMBDAS = (0.0001, 0.001, 0.01, 0.1, 1, 10, 100)
-REGU_CHOSEN = 0.01  # Regularized in use (web/src/lib/models.ts CHOSEN): the best interpolation
+REGU_CHOSEN = 0.1  # Regularized in use (web/src/lib/models.ts CHOSEN): always the same λ as Combined
 BOTH_CHOSEN = (0.01, 0.1)  # Combined in use (T, lambda): the best extrapolation
 BOTH = (BOTH_CHOSEN,)  # (T, lambda): MaxEnt and Regu (curvature) together. The
 # others (models/both_*) are kept but hidden on the site (HIDDEN_IDS), so not retrained
