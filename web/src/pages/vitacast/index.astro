@@ -1,6 +1,7 @@
 ---
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import PersonForm from "../../components/PersonForm.astro";
+import HowLink from "../../components/HowLink.astro";
 import Md from "../../components/Md.astro";
 import p from "../../data/predictor.json";
 
@@ -27,7 +28,7 @@ const AGE_DEFAULT = 0;  // a newborn: the forecast opens on life expectancy at b
   <div class="card"><div id="survival" class="chart"></div></div>
 
   <!-- text: web/src/content/forecast/intro.md; the button opens How it Works (the Guide) -->
-  <p class="how"><a href="/vitacast/guide/">How is this computed? →</a></p>
+  <HowLink />
 </VitacastLayout>
 
 <script>
@@ -107,11 +108,6 @@ const AGE_DEFAULT = 0;  // a newborn: the forecast opens on life expectancy at b
 </script>
 
 <style>
-  /* the link to the Guide: a centred, outlined pill under the charts */
-  .how { text-align: center; margin: 24px 0 8px; }
-  .how a { display: inline-block; padding: 8px 18px; border: 1px solid #13294d; border-radius: 999px;
-    color: #13294d; text-decoration: none; font-weight: 600; font-size: 0.95em; }
-  .how a:hover { background: #13294d; color: #fff; }
   /* the death distribution with the cards stacked on its right */
   .result { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; align-items: stretch; margin-top: 12px; }
   .result > .card { margin: 0; }

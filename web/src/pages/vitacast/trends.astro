@@ -2,6 +2,7 @@
 import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import Md from "../../components/Md.astro";
 import PersonForm from "../../components/PersonForm.astro";
+import HowLink from "../../components/HowLink.astro";
 import p from "../../data/predictor.json";
 
 ---
@@ -20,6 +21,8 @@ import p from "../../data/predictor.json";
     <div class="card"><div id="prediction" class="chart"></div></div>
     <div class="stats" id="stats"></div>
   </div>
+
+  <HowLink />
 </VitacastLayout>
 
 <script>
