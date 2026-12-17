@@ -1,1 +1,1 @@
-Assumes little, but therefore gives very crude predictions.
+Assumes little, therefore gives crude predictions.

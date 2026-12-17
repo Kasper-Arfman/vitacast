@@ -1,1 +1,1 @@
-Strong but overconfident predictions.
+Strong predictions, but also strong assumptions.
