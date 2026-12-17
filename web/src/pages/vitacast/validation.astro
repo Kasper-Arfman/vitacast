@@ -129,7 +129,7 @@ const e = ev as any;
   const up = (v: number) => Math.ceil(v * 10 + 0.5) / 10;
   type Chart = { draw: (m: EvModel) => string; note: string };
   const splitCharts = (set: "fit" | "prediction", who: string): Record<string, Chart> => ({
-    survival: { note: `<b>Share still alive after the exam, by age at the exam.</b> Dots: what happened to the ${who} (Kaplan–Meier, while at least 50 are still followed); dashed: the network's prediction for the same people.`,
+    survival: { note: `<b>Share still alive after the exam, by age at the exam.</b> Dots: what happened to the ${who}; dashed: the network's prediction for the same people.`,
       draw: (m) => {
         const groups = m[set]?.survival_by_age;
         if (!groups) return MISSING;
@@ -141,7 +141,7 @@ const e = ev as any;
           netLegend(x),
         ], { xLabel: "Years after the exam", yLabel: "Still alive", yMin: 0, yMax: 1, height: 340 });
       } },
-    risk: { note: `<b>Does the predicted risk come true?</b> The ${who} grouped by predicted risk of dying within 5 or 10 years, in 2%-wide steps (groups of at least 50 people). Each dot: if the network says x%, the share that truly died (Kaplan–Meier). On the dashed diagonal = the risk came true.`,
+    risk: { note: `<b>Does the predicted risk come true?</b> The ${who} grouped by predicted risk of dying within 5 or 10 years, in 2%-wide steps (groups of at least 50 people). Each dot: the percentage that truly died for a given predicted risk of dying. On the dashed diagonal = the risk came true.`,
       draw: (m) => {
         const rb1 = m[set]?.risk_bins;
         if (!rb1) return MISSING;

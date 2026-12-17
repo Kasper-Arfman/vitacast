@@ -33,7 +33,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
       ))}
       <line x1="0" y1={inner} x2={inner} y2="0" class="diag" />
       <text x={inner / 2} y={inner + 36} class="axis" text-anchor="middle">Predicted risk of death</text>
-      <text transform={`translate(-40,${inner / 2}) rotate(-90)`} class="axis" text-anchor="middle">Observed (Kaplan–Meier)</text>
+      <text transform={`translate(-40,${inner / 2}) rotate(-90)`} class="axis" text-anchor="middle">Observed</text>
       {series.map((sr) => (
         <g>
           <polyline fill="none" stroke={sr.color} stroke-width="1.5" opacity="0.6"
