@@ -10,7 +10,7 @@
     "maxent_T": 0.001,
     "maxent_points": 4096,
     "patience": 100,
-    "max_minutes": 1.0,
+    "max_minutes": 60.0,
     "batch_size": null,
     "cells_weight": 1.0,
     "min_pull": 0.05,
@@ -29,5 +29,5 @@
     "regu_lambda": 0.3,
     "regu_curvature": true
   },
-  "trained_at": "2026-12-10 14:30"
+  "trained_at": "2026-12-13 03:35"
 }

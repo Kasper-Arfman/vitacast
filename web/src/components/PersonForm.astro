@@ -7,6 +7,8 @@
 // left, before 0: a round "not provided" spot, the default. The script moves the slider's
 // minimum so the spot sits centred above its label and 0 where the label ends.
 import p from "../data/predictor.json";
+import Md from "./Md.astro";
+import { FAMILIES } from "../lib/models";
 
 interface Props {
   ageMax?: number;
@@ -26,7 +28,9 @@ const INCOME_MAX = 5;
 <div class="card form">
   <div class="field f-model">
     <label for="model">Model</label>
-    <div class="row"><select id="model"></select></div>
+    <div class="row"><select id="model"></select>
+      <!-- one line per family, the chosen family's shown (lib/models.ts): web/src/content/forecast/model/<family>.md -->
+      {FAMILIES.map((f) => <div class="model-note" data-family-note={f.key} hidden><Md name={`forecast/model/${f.key}`} /></div>)}</div>
     <span id="model-inputs" class="hint"></span>
   </div>
   <fieldset class="field f-sex" id="sex">
@@ -61,7 +65,7 @@ const INCOME_MAX = 5;
   )}
 
   <div class="field f-alive">
-    <label for="alive">Alive in</label>
+    <label for="alive">Alive in <span class="label-note">Inspect the past or future</span></label>
     <div class="row">
       <div class="slider">
         <input id="alive-slider" type="range" min={YEAR_MIN} max={YEAR_MAX} value={p.current_year} />
@@ -99,7 +103,12 @@ const INCOME_MAX = 5;
   @media (max-width: 720px) { .form { grid-template-columns: 1fr; grid-template-areas: "model" "age" "alive" "sex" "income"; } }
   .field { display: flex; flex-direction: column; gap: 2px; }
   .field label { font-weight: 600; color: #13294d; }
+  /* grey text beside a field's title */
+  .label-note { font-weight: 400; color: #888; font-size: 0.85em; margin-left: 6px; }
   .row { display: flex; align-items: center; gap: 12px; }
+  /* the line describing the chosen model family, beside its box */
+  .model-note { color: #666; font-size: 0.9em; line-height: 1.3; }
+  .model-note[hidden] { display: none; }
   .hint { color: #777; font-size: 0.85em; }
   .hint:empty { display: none; }
   input[type="number"], select { font: inherit; padding: 4px 6px; border: 1px solid #ccc; border-radius: 6px; }

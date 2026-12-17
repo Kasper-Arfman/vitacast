@@ -16,9 +16,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from vitacast import config, dataset, lifetables, model, neural, pooled, validation
+from vitacast import config, dataset, lifetables, model, neural, pooled, progress, validation
 from vitacast.data import cdc, mortality, nhis
 from vitacast.export import write_json
+
+progress.full_speed()  # also for the validation and the evaluation, which import this file
 
 CURRENT_YEAR = 2026
 # Training data: survey participants (NHANES, NHIS, NHEFS; adults) and counted deaths of
@@ -62,14 +64,21 @@ MAXENT_EXTRA_T = (1, 0.3, 0.03, 0.01, 0.001)  # more maximum-entropy networks, t
 # Regularised networks (Regu): cross-entropy + lambda x curvature (neural.input_curvature): the bends
 # of the risk in every input and in age are pulled flat, straight lines cost nothing (so trends are
 # extended in straight lines). The slope penalty (input influence) is no longer used for Regu.
-REGU_LAMBDAS = (0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1, 10, 100)
-REGU_CHOSEN = 0.3  # the lambda picked on the lambda-curve (Compare); the T-curve is drawn at it
-BOTH = tuple((T, REGU_CHOSEN) for T in (0.001, 0.01, 0.03, 0.1, 0.3, 1))  # (T, lambda): MaxEnt and Regu (curvature) together
-MAXENT_POINTS = 4096        # ~20% extra work per epoch next to the ~21,000 training people
-PATIENCE = 100              # epochs without improvement of the training loss before stopping (learning rate: neural.NeuralSurvival.LR_*)
+# Only networks the website shows are listed here, so nothing else is ever trained (also not with
+# --retrain all). Left out on purpose: lambda 0.0003, 0.003, 0.03 and Combined at any T but 0.01
+# (HIDDEN_IDS in web/src/lib/models.ts).
+REGU_LAMBDAS = (0.0001, 0.001, 0.01, 0.1, 1, 10, 100)
+REGU_CHOSEN = 0.01  # Regularized in use (web/src/lib/models.ts CHOSEN): the best interpolation
+BOTH_CHOSEN = (0.01, 0.1)  # Combined in use (T, lambda): the best extrapolation
+BOTH = (BOTH_CHOSEN,)  # (T, lambda): MaxEnt and Regu (curvature) together. The
+# others (models/both_*) are kept but hidden on the site (HIDDEN_IDS), so not retrained
+MAXENT_POINTS = 1024        # random points per epoch for the entropy and curvature terms: the time per epoch of those networks grows with it
+PATIENCE = 1000             # epochs at the lowest learning rate that must be flat before stopping (the rate: neural.NeuralSurvival.LR_*)
 NETWORKS = {  # id: (label, T, starting point); "maxent" keeps its id so its cached network stays valid
-    # Named after their objective: CrossEnt = cross-entropy, MaxEnt = cross-entropy - T x entropy
-    "standard": ("CrossEnt", 0.0, "age_only"),
+    # Named after their objective: CrossEnt = cross-entropy, MaxEnt = cross-entropy - T x entropy.
+    # CrossEnt starts from scratch (random weights): it got further than from the pre-trained age
+    # curve or from the trained MaxEnt (T=0.01) network (backups of those in logs/backup/)
+    "standard": ("CrossEnt", 0.0, None),
     "maxent": (f"MaxEnt (T={MAXENT_T:g})", MAXENT_T, "age_only"),
     **{f"maxent_{T:g}": (f"MaxEnt (T={T:g})", T, "age_only") for T in MAXENT_EXTRA_T},
     # Regu = cross-entropy + lambda x curvature (neural.input_curvature): regularised fit
@@ -77,6 +86,29 @@ NETWORKS = {  # id: (label, T, starting point); "maxent" keeps its id so its cac
     # Both = cross-entropy - T x entropy + lambda x curvature
     **{f"both_{T:g}_{lam:g}": (f"Both (T={T:g}, λ={lam:g})", T, "age_only", lam, False, True) for T, lam in BOTH},
 }
+# Trained first, in this order: the networks meant for use (the website's CHOSEN settings,
+# web/src/lib/models.ts): CrossEnt, Regularized, MaxEnt, Combined
+TRAIN_FIRST = ("standard", f"regu_{REGU_CHOSEN:g}", "maxent_0.01", "both_{:g}_{:g}".format(*BOTH_CHOSEN))
+# Starting learning rate per network, if not the usual 3e-3 (e.g. one that starts from another
+# trained network: 3e-3 throws it out of its minimum). Its lowest rate stays MIN_LR.
+START_LR: dict = {}
+MIN_LR = 3e-3 * neural.NeuralSurvival.LR_MIN_FACTOR  # the lowest rate of every network (starting at 3e-3)
+# One-off experiments, never on the website and never in --retrain all: trained only when named
+# (--retrain <id>), stored in models/ like the others. id: (label, T, starting point: a pre-trained
+# or trained network id, or None = from scratch, random weights[, starting learning rate]).
+EXPERIMENTS: dict = {}
+
+
+def train_order() -> list[str]:
+    """Every network in the order it is trained: the chosen ones, then the other CrossEnt, all other
+    Regularized, all other MaxEnt and all other Combined networks."""
+    others = [k for family in ("standard", "regu", "maxent", "both") for k in NETWORKS
+              if k.split("_")[0] == family and k not in TRAIN_FIRST]
+    order = [*TRAIN_FIRST, *others]
+    assert sorted(order) == sorted(NETWORKS), "a network is missing from the training order"
+    return order
+
+
 EXAMPLES = [{"age": a, "sex": s} for a in (20, 40, 60, 80) for s in ("Female", "Male")]
 
 
@@ -157,7 +189,7 @@ def _fit_models():
         if not PRETRAIN_ONLY:  # Cox is not needed for the age curve (and slow on millions of people)
             models["Cox"] = model.Cox().fit(train, model.COX_FEATURES)
     def get(key: str, label: str, inputs: list[str], T: float, start: str | None, minutes: float, lam: float = 0.0,
-            regu_age: bool = False, regu_curvature: bool = False):
+            regu_age: bool = False, regu_curvature: bool = False, lr: float | None = None):
         """The stored model models/<key>.pt if there is one (always used as is), else trained
         (from `start`, or from scratch) and stored. Retrained only when asked (should_retrain)."""
         settings = {"features": inputs, "maxent_T": T, "maxent_points": MAXENT_POINTS,
@@ -167,10 +199,12 @@ def _fit_models():
                     "equal_sampling": EQUAL_SAMPLING, "child_years": list(CHILD_YEARS) if WITH_CHILDREN else None,
                     "population_weights": POPULATION_WEIGHTS,
                     "selection": "training loss (cross-entropy - T x entropy)",
-                    "lr_schedule": {"halve_after": neural.NeuralSurvival.LR_PATIENCE, "factor": neural.NeuralSurvival.LR_FACTOR,
+                    "lr_schedule": {"snr": neural.NeuralSurvival.LR_SNR, "halve_after": neural.NeuralSurvival.LR_PATIENCE, "factor": neural.NeuralSurvival.LR_FACTOR,
                                     "min_factor": neural.NeuralSurvival.LR_MIN_FACTOR}}
         if lam:  # Regu only: the other networks keep their stored settings as they were
             settings.update(regu_lambda=lam, selection="training loss (cross-entropy + lambda x input influence)")
+        if lr is not None:  # a starting learning rate other than the usual one; the lowest stays the usual one
+            settings.update(start_lr=lr, min_lr=MIN_LR)
         if regu_age:
             settings.update(regu_age=True)
         if regu_curvature:
@@ -184,7 +218,7 @@ def _fit_models():
             net = neural.NeuralSurvival(inputs, maxent_T=T, maxent_points=MAXENT_POINTS, regu_lambda=lam, regu_age=regu_age, regu_curvature=regu_curvature,
                                         patience=PATIENCE, max_minutes=minutes, batch_size=BATCH_SIZE).fit(
                 train, cells, CELLS_WEIGHT, min_pull=MIN_PULL, equal_pull=EQUAL_PULL,
-                person_weights=weights, resume=prev, monitor=test)
+                person_weights=weights, resume=prev, monitor=test, **tracking(key))
             net.max_minutes = settings["max_minutes"] = total
             if net.stop_reason.startswith("time limit"):
                 net.stop_reason = f"time limit ({total:g} min in total: {total - minutes:g} + {minutes:g} continued)"
@@ -202,12 +236,14 @@ def _fit_models():
             print(f"{label}: loaded from models/{path.name}" + ("\n" + note if note else ""))
         else:
             t0 = time.perf_counter()
-            init = start and PRE[start]
+            init = start and (PRE.get(start) or NETS.get(start))
             net = neural.NeuralSurvival(inputs, maxent_T=T, maxent_points=MAXENT_POINTS, regu_lambda=lam, regu_age=regu_age, regu_curvature=regu_curvature,
-                                        patience=PATIENCE, max_minutes=minutes, batch_size=BATCH_SIZE).fit(
+                                        patience=PATIENCE, max_minutes=minutes, batch_size=BATCH_SIZE,
+                                        **({"lr": lr, "min_lr": MIN_LR} if lr is not None else {})).fit(
                 train, cells, CELLS_WEIGHT, min_pull=MIN_PULL, equal_pull=EQUAL_PULL, init=init,
-                init_label=start and f"pre-trained: {PRETRAINED[start][0]}", person_weights=weights,
-                monitor=test)
+                init_label=start and (f"pre-trained: {PRETRAINED[start][0]}" if start in PRETRAINED
+                                      else f"trained network: {NETWORKS[start][0]}"), person_weights=weights,
+                monitor=test, **tracking(key))
             print(f"{label}: {net.epochs_run} epochs in {time.perf_counter() - t0:.1f}s, "
                   f"best validation loss {net.best_val:.6f} ({net.stop_reason}); stored in models/{path.name}")
             store(key, net, label, settings)
@@ -215,20 +251,45 @@ def _fit_models():
         return net
 
     trains = lambda key: should_retrain(key) or should_continue(key) or not (MODELS_DIR / f"{key}.pt").exists()
+    order = train_order()
+    # A continued network's clock and limit go on from its earlier runs
+    limit = lambda key, minutes: minutes + (float((read_info(key).get("settings") or {}).get("max_minutes", 0))
+                                            if should_continue(key) else 0)
+    if not progress.resuming():  # a new run: forget where an earlier one was paused
+        for k in (*PRETRAINED, *NETWORKS):
+            if trains(k):
+                checkpoint(k).unlink(missing_ok=True)
+    named = {k.strip() for k in os.environ.get("VITACAST_RETRAIN", "").split(",")}  # experiments: by name only
+    experiments = [k for k in EXPERIMENTS if (k in named or should_continue(k)) and not PRETRAIN_ONLY]
+    progress.plan([(k, PRETRAINED[k][0], limit(k, PRETRAIN_MINUTES)) for k in PRETRAINED if trains(k)]
+                  + [(k, NETWORKS[k][0], limit(k, MAX_MINUTES)) for k in order if trains(k) and not PRETRAIN_ONLY]
+                  + [(k, EXPERIMENTS[k][0], limit(k, MAX_MINUTES)) for k in experiments])
     for key, (label, inputs, start) in PRETRAINED.items():
         new = trains(key)
         PRE[key] = get(key, label, inputs, 0.0, start, PRETRAIN_MINUTES)
         if new:  # on the website straight away (Pre-training tab), not after every network
             export_pretraining(train, PRE[key], key, models.get("Life table (age only)"))
+            report_done(key, PRE[key])
     if PRETRAIN_ONLY:
         return train, test, models, None
-    for key, (label, T, start, *regu) in NETWORKS.items():
+    for key in order:
+        label, T, start, *regu = NETWORKS[key]
         new = trains(key)
         LABELS[key] = label
         NETS[key] = models[label] = get(key, label, feats, T, start, MAX_MINUTES, regu[0] if regu else 0.0,
-                                        len(regu) > 1 and regu[1], len(regu) > 2 and regu[2])
+                                        len(regu) > 1 and regu[1], len(regu) > 2 and regu[2], lr=START_LR.get(key))
         if new:
             publish(key, NETS[key], train, test, models)
+            report_done(key, NETS[key])
+    # Experiments: stored in models/ only (not on the website, not evaluated)
+    for key in experiments:
+        label, T, start, *lr = EXPERIMENTS[key]
+        net = get(key, label, feats, T, start, MAX_MINUTES, lr=lr[0] if lr else None)
+        report_done(key, net)
+    # Results listed in the usual order (NETWORKS), whatever the training order
+    for key in NETWORKS:
+        NETS[key] = NETS.pop(key)
+        models[NETWORKS[key][0]] = models.pop(NETWORKS[key][0])
     return train, test, models, NETS["standard"]
 
 
@@ -263,6 +324,68 @@ def should_continue(key: str) -> bool:
 def read_info(key: str) -> dict:
     p = MODELS_DIR / f"{key}.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def checkpoint(key: str) -> Path:
+    """Where the training of this network is saved while it runs, to go on after a pause."""
+    return progress.LOGS / "checkpoints" / f"{key}.ckpt"
+
+
+def tracking(key: str) -> dict:
+    """For NeuralSurvival.fit: the overview, the checkpoint and the pause button."""
+    checkpoint(key).parent.mkdir(parents=True, exist_ok=True)
+    return {"on_epoch": report(key), "checkpoint": checkpoint(key), "pause": progress.pause_asked}
+
+
+def rates_of(trace: list[dict]) -> list:
+    """[epoch, learning rate] wherever the rate changed, from a network's trace."""
+    out = []
+    for p in trace:
+        if p.get("lr") and (not out or p["lr"] != out[-1][1]):
+            out.append([p["epoch"], p["lr"]])
+    return out
+
+
+def saved_rates(key: str) -> list:
+    """The halvings so far of a network that goes on from its checkpoint."""
+    import torch
+    if not checkpoint(key).exists():
+        return []
+    return rates_of(torch.load(checkpoint(key), map_location="cpu", weights_only=False)["trace"])
+
+
+def report(key: str):
+    """Reports the epochs of this network to the overview (training-progress.txt)."""
+    # The loss every progress.POINT epochs, for the live graph (a resumed network: going on)
+    curve = [p for r in progress.load()["rows"] if r["id"] == key for p in r.get("curve", [])]
+    rates = saved_rates(key)  # [epoch, learning rate] at the start and at every halving
+    # The latest epochs in more detail, for the inset of the linear graph
+    recent = [p for r in progress.load()["rows"] if r["id"] == key for p in r.get("recent", [])]
+    fresh = [True]
+    progress.network(key, force=True, status="training")
+
+    def on_epoch(now: float, **values) -> None:
+        if fresh[0]:  # points after the checkpoint (or of a lost one) are drawn again
+            curve[:] = [p for p in curve if p[0] < values["epochs"]]
+            recent[:] = [p for p in recent if p[0] < values["epochs"]]
+            fresh[0] = False
+        if values["epochs"] % progress.POINT == 0:
+            curve.append([values["epochs"], now])
+        if values["epochs"] % progress.RECENT_POINT == 0:
+            recent.append([values["epochs"], now])
+            del recent[:-progress.RECENT // progress.RECENT_POINT]
+        if not rates or values["lr"] != rates[-1][1]:
+            rates.append([values["epochs"], values["lr"]])
+        progress.network(key, status="training", curve=curve, recent=recent, rates=rates, **values)
+    return on_epoch
+
+
+def report_done(key: str, net) -> None:
+    why = ("time limit reached" if net.stop_reason.startswith("time limit")
+           else "epoch limit reached" if net.stop_reason.startswith("maximum number of epochs") else "converged")
+    progress.network(key, force=True, status="done", why=why, epochs=net.epochs_run, seconds=net.seconds,
+                     loss=net.best_train, test=net.best_val)
+    checkpoint(key).unlink(missing_ok=True)
 
 
 def store(key: str, net, label: str, settings: dict, **extra) -> None:
@@ -429,7 +552,7 @@ def export_pretraining(train: pd.DataFrame, net, key: str, life_table) -> None:
                            "data_years": list(DATA_YEARS)})
 
 
-# Groups for the Training tab's fit charts: (label, lower, upper) on the income-to-poverty ratio
+# Groups for the Validation tab's fit charts: (label, lower, upper) on the income-to-poverty ratio
 # (capped at 5, so the last band includes 5) and on the birth year
 SEX_GROUPS = [("Female", 0, 1), ("Male", 1, 2)]  # on the "male" input (0/1)
 INCOME_GROUPS = [("0-1× poverty line", 0, 1), ("1-2×", 1, 2), ("2-3×", 2, 3), ("3-4×", 3, 4), ("4-5×", 4, np.inf)]
@@ -438,7 +561,7 @@ MIN_EXPOSURE = 100  # person-years: ages with less are left out of a group's cur
 
 
 def fit_charts(net, train: pd.DataFrame, test: pd.DataFrame) -> dict:
-    """The "Fit to the data" charts (Training tab, Validation > Fit) of the training people, and
+    """The sex, income and birth-year charts of the training people (Validation > Fit), and
     the same for the test people (Validation > Prediction)."""
     return {"fit_by_group": fit_by_group(net, train), "fit_by_x": validation.fit_by_x(net, train),
             "fit_by_group_test": fit_by_group(net, test), "fit_by_x_test": validation.fit_by_x(net, test)}
@@ -469,7 +592,10 @@ def fit_by_group(net, train: pd.DataFrame) -> dict:
         predicted = np.zeros(K)
         for i in range(0, len(g), chunk):
             c = g.iloc[i:i + chunk]
-            predicted += (exposure_of(c)[:, src] * -np.log1p(-np.clip(net.hazards(c), 0, 1 - 1e-9))).sum(0)
+            # float64: in float32 1 - 1e-9 is 1, and a predicted risk of exactly 1 would give
+            # -log(0) = inf, which wipes out whole stretches of the curve
+            h = np.clip(net.hazards(c).astype(np.float64), 0, 1 - 1e-9)
+            predicted += (exposure_of(c)[:, src] * -np.log1p(-h)).sum(0)
         with np.errstate(invalid="ignore", divide="ignore"):
             return {"observed": clean(np.where(ok, deaths / exposure, np.nan)),
                     "predicted": clean(np.where(ok.any(), predicted / exposure[src], np.nan)),
@@ -535,7 +661,10 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
         s["pull"] = root[s["name"]] / sum(root.values())
     sources += extra_sources or []  # shown in the data table only (not trained on)
     epochs = list(range(len(nn_model.history)))
-    hist = _thin([{"epoch": e, "train": tr, "val": va} for e, (tr, va) in zip(epochs, nn_model.history)])
+    # train/val: the loss; train_ce/val_ce: the cross-entropy alone (runs that recorded the penalty)
+    hist = _thin([{"epoch": e, "train": h[0], "val": h[1],
+                   **({"train_ce": h[0] - h[2], "val_ce": h[1] - h[2]} if len(h) > 2 else {})}
+                  for e, h in zip(epochs, nn_model.history)])
     n_in = len(nn_model.features)
     write_json(file, {
         "model_id": key, "model": label, "trained_at": read_info(key).get("trained_at"), "maxent_T": nn_model.maxent_T,
@@ -547,12 +676,14 @@ def export_training(train: pd.DataFrame, nn_model, file: str, key: str, label: s
         "parameters": int(nn_model.n_params),
         "device": neural.DEVICE,
         "settings": {"learning_rate": nn_model.lr, "patience": nn_model.patience,
+                     # the lowest rate, if fixed (else lr_schedule.min_factor x the starting rate)
+                     "min_learning_rate": getattr(nn_model, "min_lr", None),
                      "max_minutes": nn_model.max_minutes, "optimizer": (f"Adam, minibatches of {nn_model.batch_size:,} people"
                                    if getattr(nn_model, "batch_size", None) and nn_model.batch_size < len(train)
                                    else "Adam, full batch"),
                      "validation_fraction": 0.0,  # no held-out part: the curves record the test set
                      "selection": "training loss",  # stopping and the kept epoch (neural.NeuralSurvival)
-                     "lr_schedule": {"halve_after": neural.NeuralSurvival.LR_PATIENCE, "factor": neural.NeuralSurvival.LR_FACTOR,
+                     "lr_schedule": {"snr": neural.NeuralSurvival.LR_SNR, "halve_after": neural.NeuralSurvival.LR_PATIENCE, "factor": neural.NeuralSurvival.LR_FACTOR,
                                      "min_factor": neural.NeuralSurvival.LR_MIN_FACTOR},
                      "min_pull": MIN_PULL if cells is not None and not EQUAL_PULL else None,
                      "equal_pull": bool(EQUAL_PULL and cells is not None),  # weighting applies with cells
@@ -582,6 +713,9 @@ def retrain_arg(parser: argparse.ArgumentParser) -> None:
 def apply_retrain(args) -> None:
     if args.retrain:
         os.environ["VITACAST_RETRAIN"] = args.retrain
+        unknown = {k.strip() for k in args.retrain.split(",")} - {"", "all", *PRETRAINED, *NETWORKS, *EXPERIMENTS}
+        if unknown:
+            print(f"not trained, the website does not use them (see NETWORKS): {', '.join(sorted(unknown))}")
 
 
 if __name__ == "__main__":
@@ -601,4 +735,8 @@ if __name__ == "__main__":
     if args.minutes is not None:
         MAX_MINUTES = args.minutes
     PRETRAIN_ONLY = args.pretrain_only
-    main()
+    try:
+        main()
+    except neural.Paused as e:
+        print(e)
+        sys.exit(progress.PAUSED)

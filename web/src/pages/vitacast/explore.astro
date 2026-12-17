@@ -264,7 +264,7 @@ const doc = (file: string) => DATASETS.find((d) => d.file === file)!;
   .chart :global(.legend b) { color: #13294d; margin-right: 4px; }
   .result { overflow-x: auto; max-height: 520px; overflow-y: auto; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; margin-bottom: 12px; }
-  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.tick) { font-size: var(--tick-size); fill: #666; }
   .chart :global(.value) { font-size: 10px; fill: #333; }
   .chart :global(rect:hover) { opacity: 0.8; }
   .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }

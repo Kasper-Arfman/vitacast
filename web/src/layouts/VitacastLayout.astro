@@ -61,11 +61,14 @@ const current = tabs.find((t) => t.sub && isActive(t));
     --navy: #13294d;
     --muted: #666;
     --border: #ddd;
+    /* chart text, on every page (as on Forecast): tick values and axis titles */
+    --tick-size: 13px;
+    --axis-size: 16px;
   }
   body {
     max-width: 1100px;
     margin: 0 auto;
-    padding: 40px 20px;
+    padding: 12px 20px 40px;
     font-family: system-ui, sans-serif;
     line-height: 1.6;
     color: #1a1a1a;
@@ -76,9 +79,9 @@ const current = tabs.find((t) => t.sub && isActive(t));
   h2 + * { margin-top: 0; }
   h1 a { color: var(--navy); text-decoration: none; }
   /* title and subtitle on one line */
-  .brand { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 20px; }
+  .brand { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
   .tagline { margin: 0; color: var(--muted); }
-  .tabs { display: flex; gap: 4px; border-bottom: 1.5px solid var(--navy); margin-bottom: 30px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1.5px solid var(--navy); margin-bottom: 16px; }
   .tabs a {
     padding: 6px 16px;
     color: var(--navy);
@@ -89,11 +92,12 @@ const current = tabs.find((t) => t.sub && isActive(t));
   .tabs a:hover { background: #eef1f6; }
   .tabs a.active { background: var(--navy); color: #fff; }
   .tabs:has(+ .tabs.sub) { margin-bottom: 0; }
-  .tabs.sub { border-bottom: 1px solid var(--border); margin: 0 0 30px; padding-top: 6px; }
+  .tabs.sub { border-bottom: 1px solid var(--border); margin: 0 0 16px; padding-top: 6px; }
   .tabs.sub a { font-weight: 500; font-size: 0.92em; padding: 4px 14px; }
   .tabs.sub a.active { background: #eef1f6; color: var(--navy); }
   .card { padding: 20px; margin: 20px 0; border: 1px solid var(--border); border-radius: 8px; }
   .note { color: var(--muted); font-size: 0.9em; }
+  svg .axis-label { font-size: var(--axis-size); }  /* bar charts (lib/barchart.ts) */
   .badge {
     display: inline-block; padding: 1px 8px; border-radius: 10px;
     background: #fff3cd; color: #7a5b00; font-size: 0.8em; font-weight: 600;

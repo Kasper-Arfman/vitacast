@@ -57,11 +57,28 @@ export const lCurveSvg = (pts: LPt[], xLabel: string, xName: string, flipX = fal
   const axisLines = `<line x1="0" x2="${iw}" y1="${ih}" y2="${ih}" stroke="#999"/>` +
     `<line x1="0" x2="0" y1="0" y2="${ih}" stroke="#999"/>`;
   const path = pts.filter((p) => !p.off).map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join("");
+  // Tilted labels where points crowd (a linear λ-curve): the lowest point's label goes below it, and
+  // the others move up just enough to run clear of each other (line: height of a label's baseline at x = 0).
+  // A label that would end up far from its point is left out (hovering the point still names it)
+  const SLOPE = Math.tan(Math.PI / 9), GAP = 17;
+  const near = (p: LPt, q: LPt) => Math.abs(sx(q.x) - sx(p.x)) < 70;
+  const line = (p: LPt) => sy(p.y) - 6 + SLOPE * sx(p.x);
+  const low = pts.reduce((a, p) => (sy(p.y) > sy(a.y) ? p : a), pts[0]);
+  const below = pts.some((q) => q !== low && Math.abs(sx(q.x) - sx(low.x)) < 25 && Math.abs(sy(q.y) - sy(low.y)) < GAP) ? low : null;
+  const labelY = new Map<LPt, number>();
+  for (const p of pts.filter((p) => p !== below).sort((a, b) => line(b) - line(a))) {
+    let at = line(p);
+    for (const [q, y] of labelY) if (near(p, q)) at = Math.min(at, y + SLOPE * sx(q.x) - GAP);
+    if (line(p) - at < 30) labelY.set(p, at - SLOPE * sx(p.x));
+  }
   const dots = pts.map((p) => {
     const right = sx(p.x) < iw * 0.7;
-    const label = tilt
-      ? `<text x="${sx(p.x) + 6}" y="${sy(p.y) - 6}" class="pt" style="fill:${p.color}" text-anchor="start"` +
-        ` transform="rotate(-20 ${sx(p.x) + 6} ${sy(p.y) - 6})">${p.label}</text>`
+    const label = tilt && p !== below && !labelY.has(p) ? ""
+      : tilt && p === below
+      ? `<text x="${sx(p.x) + 6}" y="${sy(p.y) + 20}" class="pt" style="fill:${p.color}" text-anchor="start">${p.label}</text>`
+      : tilt
+      ? `<text x="${sx(p.x) + 6}" y="${labelY.get(p)}" class="pt" style="fill:${p.color}" text-anchor="start"` +
+        ` transform="rotate(-20 ${sx(p.x) + 6} ${labelY.get(p)})">${p.label}</text>`
       : `<text x="${sx(p.x) + (right ? 9 : -9)}" y="${sy(p.y) - 8}" class="pt" style="fill:${p.color}" text-anchor="${right ? "start" : "end"}">${p.label}</text>`;
     return `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="5" fill="${p.color}"><title>${p.name}: ${yName} ${p.y.toFixed(4)}, ${xName} ${p.x.toFixed(3)}</title></circle>` + label;
   }).join("");
@@ -72,6 +89,10 @@ export const lCurveSvg = (pts: LPt[], xLabel: string, xName: string, flipX = fal
     `</g></svg>`;
 };
 
+/** The λ-curve's x: the typical (root mean square) bend of the log-odds. The stored curvature is the
+ *  mean SQUARED bend (what Regu penalises); squared, CrossEnt's bends dwarf all others on a linear axis. */
+export const typicalBend = (curvature: number) => Math.sqrt(curvature);
+export const BEND_NAME = "typical bend (root of the curvature)";
 // The λ-curve's x axis (Regu penalises curvature)
 export const LAMBDA_X_LABEL = "← assumes less     Curvature (squared bend of the log-odds, log scale)";
 export const LAMBDA_Y_LABEL = "Cross-entropy, training data";

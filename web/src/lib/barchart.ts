@@ -30,10 +30,11 @@ export interface AxisLabels {
   xEnd?: string;
 }
 
-/** yMax: fixed top of the value axis (so charts compared side by side keep one scale); default from the data. */
+/** A "\n" in a category name starts a new line under the axis.
+ *  yMax: fixed top of the value axis (so charts compared side by side keep one scale); default from the data. */
 export function groupedBarChart(categories: string[], series: Series[], labels: AxisLabels = {}, height = 320, yMax?: number): string {
   const width = 760;
-  const m = { top: 16, right: labels.xEnd !== undefined ? 22 : 10, bottom: labels.x ? 52 : 34, left: labels.y ? 70 : 50 };
+  const m = { top: 16, right: labels.xEnd !== undefined ? 22 : 10, bottom: (labels.x ? 52 : 34) + 16 * (Math.max(...categories.map((c) => c.split("\n").length)) - 1), left: labels.y ? 70 : 50 };
   const innerW = width - m.left - m.right;
   const innerH = height - m.top - m.bottom;
 
@@ -65,7 +66,8 @@ export function groupedBarChart(categories: string[], series: Series[], labels: 
         (showValues ? `<text x="${x + barW / 2}" y="${y(v) - 4}" class="value" text-anchor="middle">${v}</text>` : "");
     }).join("");
     const label = ci % labelEvery === 0
-      ? `<text x="${ci * band + band / 2}" y="${innerH + 18}" class="tick" text-anchor="middle">${esc(c)}</text>` : "";
+      ? `<text x="${ci * band + band / 2}" y="${innerH + 18}" class="tick" text-anchor="middle">${c.split("\n").map((line, li) =>
+          `<tspan x="${ci * band + band / 2}" dy="${li ? 16 : 0}">${esc(line)}</tspan>`).join("")}</text>` : "";
     return rects + label;
   }).join("") +
     (labels.xEnd !== undefined && categories.length % labelEvery === 0

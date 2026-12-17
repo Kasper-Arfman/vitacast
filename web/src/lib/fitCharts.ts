@@ -1,5 +1,5 @@
 // "Fit to the data" charts by sex, income and birth year: the observed death rate (dots, faint)
-// next to the network's (dashed) for the same people. Used by the Training tab and Validation
+// next to the network's (dashed) for the same people. Used by the Validation tab
 // (Fit: the training people; Prediction: the test people). Data: training[_<id>].json,
 // fit_by_group / fit_by_x (and *_test), written by scripts/train_neural.py and refresh_fit_charts.py.
 import { COLORS, sig, DATA_OPACITY } from "./trainingReport";

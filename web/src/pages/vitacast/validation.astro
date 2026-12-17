@@ -4,8 +4,7 @@ import Md from "../../components/Md.astro";
 import ev from "../../data/evaluation.json";
 // The earlier version (every model side by side, seven subtabs) is kept in web/archive/.
 
-const TABS = [["fit", "Fit"], ["prediction", "Prediction"], ["assumption", "Assumption"]];
-const n = (x: number | undefined) => (x ?? 0).toLocaleString("en");
+const TABS = [["fit", "Fit (training data)"], ["prediction", "Prediction"], ["assumption", "Assumption"]];
 const e = ev as any;
 ---
 
@@ -15,7 +14,7 @@ const e = ev as any;
     <select id="model"></select>
   </div>
 
-  <!-- text: web/src/content/validation/*.md -->
+  <!-- text: web/src/content/validation/intro.md -->
   <Md name="validation/intro" />
   {e.meta?.test_mode && <span class="badge">test mode</span>}
 
@@ -25,8 +24,6 @@ const e = ev as any;
 
   <!-- ===================================================== Fit -->
   <section data-panel="fit">
-    <Md name="validation/fit" class="question" values={{ n_train: n(e.n_train),
-      deaths_train: e.deaths_train ? ` (${n(e.deaths_train)} deaths)` : "" }} />
     <div class="card">
       <h3 class="chart-title" id="fit-title"></h3>
       <div class="pill" data-chart="fit" role="group" aria-label="Chart">
@@ -38,35 +35,36 @@ const e = ev as any;
       </div>
       <div id="fit-chart" class="chart"></div>
       <p class="note" id="fit-note"></p>
-      <p class="stamp" id="fit-stamp"></p>
     </div>
-    <div class="metrics" id="fit-metrics"></div>
   </section>
 
   <!-- ===================================================== Prediction -->
   <section data-panel="prediction">
-    <Md name="validation/prediction" class="question" values={{ n_test: n(e.n_test), deaths_test: n(e.deaths_test) }} />
+    <!-- Interpolation: people like the training people; extrapolation: the whole US population, also in years without data -->
+    <div class="kinds" role="group" aria-label="Kind of prediction">
+      <button type="button" data-kind="interpolation" aria-pressed="true">Interpolation (test data)</button>
+      <button type="button" data-kind="extrapolation" aria-pressed="false">Extrapolation (UNWPP validation data)</button>
+    </div>
     <div class="card">
       <h3 class="chart-title" id="prediction-title"></h3>
-      <div class="pill" data-chart="prediction" role="group" aria-label="Chart">
-        <button type="button" data-view="lifeExpectancy" aria-pressed="true">US life expectancy</button>
-        <button type="button" data-view="deaths" aria-pressed="false">US deaths</button>
-        <button type="button" data-view="sex" aria-pressed="false">Sex</button>
+      <div class="pill" data-chart="prediction" data-in="interpolation" role="group" aria-label="Chart">
+        <button type="button" data-view="sex" aria-pressed="true">Sex</button>
         <button type="button" data-view="income" aria-pressed="false">Income</button>
         <button type="button" data-view="birth_year" aria-pressed="false">Birth year</button>
         <button type="button" data-view="survival" aria-pressed="false">Survival</button>
         <button type="button" data-view="risk" aria-pressed="false">Risk</button>
       </div>
+      <div class="pill" data-chart="prediction" data-in="extrapolation" role="group" aria-label="Chart" hidden>
+        <button type="button" data-view="lifeExpectancy" aria-pressed="true">US life expectancy</button>
+        <button type="button" data-view="deaths" aria-pressed="false">US deaths</button>
+      </div>
       <div id="prediction-chart" class="chart"></div>
       <p class="note" id="prediction-note"></p>
-      <p class="stamp" id="prediction-stamp"></p>
     </div>
-    <div class="metrics" id="prediction-metrics"></div>
   </section>
 
   <!-- ===================================================== Assumption -->
   <section data-panel="assumption">
-    <Md name="validation/assumption" class="question" />
     <div class="card">
       <h3 class="chart-title" id="assumption-title"></h3>
       <div class="pill" data-chart="assumption" role="group" aria-label="Chart">
@@ -75,9 +73,7 @@ const e = ev as any;
       </div>
       <div id="assumption-chart" class="chart"></div>
       <p class="note" id="assumption-note"></p>
-      <p class="stamp" id="assumption-stamp"></p>
     </div>
-    <div class="metrics" id="assumption-metrics"></div>
   </section>
 
   <p class="note">Evaluated {e.meta?.generated_at}</p>
@@ -86,7 +82,7 @@ const e = ev as any;
 <script>
   import ev from "../../data/evaluation.json";
   import unData from "../../data/un_us_life_expectancy.json";
-  import { MODELS, FAMILIES, modelPicker, hiddenEval } from "../../lib/models";
+  import { MODELS, FAMILIES, modelPicker, hiddenEval, isChosen } from "../../lib/models";
   import { Trends, predictSurvival } from "../../lib/predictor";
   import { lineChart } from "../../lib/linechart";
   import { groupedBarChart } from "../../lib/barchart";
@@ -125,120 +121,15 @@ const e = ev as any;
   const nets = all.filter((m) => MODELS.some((x) => x.label === m.name));
   const shown = nets.length ? nets : all;
   const sc = E.self_consistency;
-  // US deaths: mean |predicted / UNWPP - 1| over the years UNWPP counted, split into calendar years
-  // with survey follow-up (seen) and without (not seen: before and after)
-  const [seen0, seen1] = (MODELS[0]?.data.data_years ?? [1971, 2019]) as number[];
-  const isSeen = (y: number) => y >= seen0 && y <= seen1;
-  const counted = (sc.years as number[]).filter((_, i) => sc.un_deaths[i] != null);
-  const deathGap = (name: string, seen: boolean) => {
-    const d = sc.models[name]?.deaths as (number | null)[] | undefined;
-    const g = (d ?? []).flatMap((p, i) => (p != null && sc.un_deaths[i] && isSeen(sc.years[i]) === seen
-      ? [Math.abs(p / sc.un_deaths[i] - 1)] : []));
-    return g.length ? g.reduce((a, b) => a + b, 0) / g.length : null;
-  };
-  const unGap = E.un as Record<string, { mean_abs_gap_years: number }> | undefined;
-  // Over-confidence: mean of (confidence - share correct), weighted by people (> 0: too sure)
-  const overconfidence = (s: Split | undefined, y: number) => {
-    const bins = s?.reliability?.[String(y)];
-    if (!bins?.length) return null;
-    const total = bins.reduce((t, b) => t + b.n, 0);
-    return bins.reduce((t, b) => t + b.n * (b.confidence - b.accuracy), 0) / total;
-  };
-
-  // ---- Metrics tables: value, rank among the networks, what it measures
-  const f3 = (x: number) => x.toFixed(3), f4 = (x: number) => x.toFixed(4);
-  const signed = (f: (x: number) => string) => (x: number) => (x > 0 ? "+" : x < 0 ? "−" : "") + f(Math.abs(x));
-  const pts = (x: number) => `${(100 * x).toFixed(100 * x < 1 ? 2 : 1)} pp`;  // percentage points
-  const pct0 = (x: number) => `${(100 * x).toFixed(0)}%`;
-  type Metric = { label: string; value: (m: EvModel) => number | null | undefined; fmt: (x: number) => string;
-    dir?: "low" | "high" | "zero"; what: string };
-  const sources = [...new Set(all.flatMap((m) => Object.keys(m.prediction?.per_source ?? {})))];
-  // The same scores on either set of people
-  const scores = (set: "fit" | "prediction"): [string, Metric[]][] => [
-    ["Accuracy", [
-      { label: "Cross-entropy", value: (m) => m[set]?.cross_entropy, fmt: f4, dir: "low",
-        what: "Probability given to what actually happened, in nats per person. What the networks are trained on." },
-      { label: "C-index", value: (m) => m[set]?.c_index, fmt: f3, dir: "high",
-        what: "Share of pairs where the one who died first had the higher 10-year risk. 0.5 = coin flip, 1 = always right." },
-      { label: `Least squares, years 1–${E.brier_years?.at(-1) ?? 15}`, value: (m) => m[set]?.integrated_brier, fmt: f4, dir: "low",
-        what: "Squared error of the predicted chance to be alive (Brier score)." },
-    ]],
-    ["Calibration", [
-      ...((E.calibration_years ?? [5, 10]) as number[]).map((y): Metric => ({ label: `${y}-year risk`,
-        value: (m) => m[set]?.risk_gap?.[String(y)], fmt: pts, dir: "low",
-        what: `Mean gap between predicted and observed risk of dying within ${y} years, over 1%-wide groups of predicted risk (weighted by people).` })),
-    ]],
-    ["Cross-entropy per source", sources.map((s): Metric => ({ label: s,
-      value: (m) => m[set]?.per_source?.[s]?.cross_entropy, fmt: f4, dir: "low",
-      what: "Sources differ in age and follow-up: compare networks, not sources." }))],
-  ];
-  const METRICS: Record<string, [string, Metric[]][]> = {
-    fit: scores("fit"),
-    prediction: [
-      ...scores("prediction"),
-      ["Generalisation", [
-        { label: "Overfitting gap", value: (m) => m.overfitting.gap, fmt: signed(f4), dir: "zero",
-          what: "Cross-entropy on the test people minus on the training people. About 0 = nothing memorised." },
-      ]],
-      ["Over-confidence (test people)", ((E.reliability_years ?? [5, 10]) as number[]).map((y): Metric => ({
-        label: `Within ${y} years`, value: (m) => overconfidence(m.prediction, y), fmt: signed(pts), dir: "zero",
-        what: `How much more sure the network is than it is right, for "dies / lives within ${y} years". Above 0 = too sure.` }))],
-      ["Official US numbers (never trained on)", [
-        { label: "Remaining life expectancy", value: (m) => unGap?.[m.name]?.mean_abs_gap_years, fmt: (x) => `${x.toFixed(2)} years`, dir: "low",
-          what: `Mean gap to UNWPP, at ages ${(E.un_ages ?? []).join(", ")} in ${(E.un_years ?? []).join(", ")}.` },
-        { label: `Deaths, years seen (${seen0}–${seen1})`, value: (m) => deathGap(m.name, true), fmt: pct0, dir: "low",
-          what: "Deaths the network expects among the real US population vs the deaths UNWPP counted: the gap (either way), averaged over the calendar years the surveys followed people." },
-        { label: "Deaths, years not seen", value: (m) => deathGap(m.name, false), fmt: pct0, dir: "low",
-          what: `The same over ${counted[0]}–${seen0 - 1} and ${seen1 + 1}–${counted.at(-1)}: no survey follow-up there, so the network extrapolates.` },
-      ]],
-    ],
-    assumption: [
-      ["Entropy (higher = less sure)", [
-        { label: "Training people", value: (m) => m.fit?.entropy_people, fmt: (x) => `${f3(x)} nats`,
-          what: "How spread out each training person's predicted age at death is, from their age at the exam." },
-        { label: "Test people", value: (m) => m.entropy.test_people, fmt: (x) => `${f3(x)} nats`,
-          what: "The same for the test people, whom it never saw. Close to the training value: it is not surer about people it learned from." },
-        { label: "Whole input space", value: (m) => m.entropy.random_points, fmt: (x) => `${f3(x)} nats`,
-          what: `The same at ${(E.n_points ?? 0).toLocaleString("en")} random inputs, birth years 1950–2050 included, also combinations nobody in the data has: there it should stay unsure, not drop below the people.` },
-      ]],
-      ["Input influence (lower = assumes less)", [
-        { label: "Random inputs", value: (m) => m.influence, fmt: f3, dir: "low",
-          what: "How strongly sex, income and birth year move the predicted risk (squared change of the log-odds), at the same random inputs." },
-      ]],
-      ["Curvature (lower = straighter)", [
-        { label: "Random inputs", value: (m) => m.curvature, fmt: f3, dir: "low",
-          what: "How strongly the predicted risk bends in age, income and birth year (squared second derivative of the log-odds), at the same random inputs. What Regularized penalises." },
-      ]],
-    ],
-  };
-  // Rank among the networks, compared as displayed (ties share a rank)
-  const rank = (mt: Metric, m: EvModel) => {
-    const v = mt.value(m);
-    if (!mt.dir || v == null || !Number.isFinite(v)) return null;
-    const key = (x: number) => { const r = mt.dir === "high" ? -x : mt.dir === "zero" ? Math.abs(x) : x;
-      return +mt.fmt(r).replace("−", "-").replace(/[^\d.-]/g, ""); };
-    const vals = shown.map(mt.value).filter((x): x is number => x != null && Number.isFinite(x));
-    return { r: 1 + vals.filter((x) => key(x) < key(v)).length, of: vals.length };
-  };
-  const renderMetrics = (tab: string, m: EvModel) => {
-    document.getElementById(`${tab}-metrics`)!.innerHTML =
-      `<table><thead><tr><th>Metric</th><th>Value</th><th>Rank</th><th>What it measures</th></tr></thead><tbody>` +
-      METRICS[tab].filter(([, rows]) => rows.length).map(([group, rows]) => `<tr class="group"><td colspan="4">${group}</td></tr>` + rows.map((mt) => {
-        const v = mt.value(m), r = rank(mt, m);
-        return `<tr><td>${mt.label}</td><td class="num${r?.r === 1 && r.of > 1 ? " best" : ""}">${v == null || !Number.isFinite(v) ? "–" : mt.fmt(v)}</td>` +
-          `<td class="sub rank">${r ? `${r.r} of ${r.of}` : ""}</td><td class="sub">${mt.what}</td></tr>`;
-      }).join("")).join("") + "</tbody></table>";
-  };
 
   // ---- Charts: data as dots, the network dashed, "perfect" dashed grey
   const MISSING = '<p class="note">Not computed yet: rerun scripts/evaluate_models.py.</p>';
   const perfect = (x: number[]) => ({ label: "perfect", y: x.map((p) => p / 100), color: "#bbb", dashed: true });
   const netLegend = (x: number[]) => ({ label: "network", y: x.map(() => null), color: "#777", dashed: true });
   const up = (v: number) => Math.ceil(v * 10 + 0.5) / 10;
-  // when: the time the chart's numbers were computed (default: the evaluation run)
-  type Chart = { draw: (m: EvModel) => string; note: string; when?: (m: EvModel) => string | undefined; whenLabel?: string };
+  type Chart = { draw: (m: EvModel) => string; note: string };
   const splitCharts = (set: "fit" | "prediction", who: string): Record<string, Chart> => ({
-    survival: { note: `Share still alive after the exam, by age at the exam. Dots: what happened to the ${who} (Kaplan–Meier, while at least 50 are still followed); dashed: the network's prediction for the same people.`,
+    survival: { note: `<b>Share still alive after the exam, by age at the exam.</b> Dots: what happened to the ${who} (Kaplan–Meier, while at least 50 are still followed); dashed: the network's prediction for the same people.`,
       draw: (m) => {
         const groups = m[set]?.survival_by_age;
         if (!groups) return MISSING;
@@ -250,7 +141,7 @@ const e = ev as any;
           netLegend(x),
         ], { xLabel: "Years after the exam", yLabel: "Still alive", yMin: 0, yMax: 1, height: 340 });
       } },
-    risk: { note: `Does the predicted risk come true? The ${who} grouped by predicted risk of dying within 5 or 10 years, in 2%-wide steps (groups of at least 50 people). Each dot: if the network says x%, the share that truly died (Kaplan–Meier). On the dashed diagonal = the risk came true.`,
+    risk: { note: `<b>Does the predicted risk come true?</b> The ${who} grouped by predicted risk of dying within 5 or 10 years, in 2%-wide steps (groups of at least 50 people). Each dot: if the network says x%, the share that truly died (Kaplan–Meier). On the dashed diagonal = the risk came true.`,
       draw: (m) => {
         const rb1 = m[set]?.risk_bins;
         if (!rb1) return MISSING;
@@ -423,7 +314,7 @@ const e = ev as any;
   const fixedTop = (top: number, vals: (number | null)[]) =>
     Math.max(top, Math.ceil(Math.max(...vals.filter((v): v is number => v != null)) / 10) * 10);
   const REF_GREY = "#999";  // CrossEnt, the reference, in both Assumption charts
-  const PLACES = ["Training people", "Test people", "Whole input space"];
+  const PLACES = ["Training data", "Test data", "Whole input space\n(evenly sampled)"];
   const placeSpread = (m: EvModel) => [m.fit?.entropy_people, m.entropy.test_people, m.entropy.random_points]
     .map((h) => (h == null ? null : +Math.exp(h).toFixed(1)));
   const places = (m: EvModel) => {
@@ -435,7 +326,7 @@ const e = ev as any;
       { y: "Uncertainty in age-at-death (years)" }, 340, fixedTop(60, [...placeSpread(m), ...(ref ? placeSpread(ref) : [])]));
   };
 
-  // Sex, income and birth year: as on the Training tab, for the training people (Fit) or the
+  // Sex, income and birth year: for the training people (Fit) or the
   // test people (Prediction). Only these keys of each training[_<id>].json are loaded.
   const keyed = <T,>(files: Record<string, T>) => Object.fromEntries(Object.entries(files)
     .map(([file, v]) => [file.match(/training_(.+)\.json$/)?.[1] ?? "standard", v]));
@@ -446,9 +337,9 @@ const e = ev as any;
                   x: keyed(import.meta.glob<Record<string, ByX>>("../../data/training*.json", { eager: true, import: "fit_by_x_test" })) },
   };
   const FACTOR_NOTE: Record<Factor, string> = {
-    sex: "Risk of dying within a year of age (log scale) by sex. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people. Shaded: ages without data.",
-    income: "Risk of dying within a year (log scale) by household income, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
-    birth_year: "Risk of dying within a year (log scale) by birth year, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
+    sex: "<b>Risk of dying within a year of age, by sex.</b> Log scale. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people. Shaded: ages without data.",
+    income: "<b>Risk of dying within a year, by household income.</b> Log scale, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
+    birth_year: "<b>Risk of dying within a year, by birth year.</b> Log scale, one line per age band. Dots: deaths per person-year among the {who}; dashed: the network's risk for the same people.",
   };
   const factorCharts = (set: "fit" | "prediction", who: string): Record<string, Chart> =>
     Object.fromEntries((["sex", "income", "birth_year"] as Factor[]).map((f) => [f, {
@@ -460,14 +351,14 @@ const e = ev as any;
     prediction: {
       ...factorCharts("prediction", "test people"),
       ...splitCharts("prediction", "test people"),
-      lifeExpectancy: { draw: lifeExpectancy, whenLabel: "Network trained", when: (m) => MODELS.find((x) => x.label === m.name)?.data.meta?.generated_at, note: "Life expectancy of the whole US population (both sexes, weighted by UNWPP's population) by calendar year, the official (period) way: one year's death rates applied for the rest of life. Shaded: the range the network predicts, where the middle 80% of that population would die (10% die before the lower edge, 10% after the upper edge); light dots: the same range from UNWPP. Grey: years without any survey follow-up, where the network extrapolates." },
-      deaths: { draw: deaths, when: () => sc.generated_at ?? E.meta?.generated_at, note: `Deaths the network expects among the real US population of each year: UNWPP's population by age and sex, times the network's yearly risk for someone of that age, sex and birth year (income unknown: averaged over the income deciles). UNWPP publishes the population up to ${(sc as any).projected_from ?? 2023}; after that the population is projected with the network itself: each year everyone gets a year older, thinned by the network's risk, and UNWPP's projected births join (migration left out).` },
+      lifeExpectancy: { draw: lifeExpectancy, note: "<b>Life expectancy of the whole US population, by calendar year.</b> Both sexes, weighted by UNWPP's population, computed the official (period) way: one year's death rates applied for the rest of life. Shaded: the range the network predicts, where the middle 80% of that population would die (10% die before the lower edge, 10% after the upper edge); light dots: the same range from UNWPP. Grey: years without any survey follow-up, where the network extrapolates." },
+      deaths: { draw: deaths, note: `<b>Deaths the network expects among the real US population, by year.</b> UNWPP's population by age and sex, times the network's yearly risk for someone of that age, sex and birth year (income unknown: averaged over the income deciles). UNWPP publishes the population up to ${(sc as any).projected_from ?? 2023}; after that the population is projected with the network itself: each year everyone gets a year older, thinned by the network's risk, and UNWPP's projected births join (migration left out).` },
 
     },
     assumption: {
-      places: { draw: places, note: "How sure the network is about when someone dies, as the number of equally likely years its prediction amounts to (exp of the mean entropy). Training people: whom it learned from. Test people: whom it never saw; about the same means it is not surer about people it memorised. Whole input space: random sex, income, birth year (1950–2050 included) and age, also combinations nobody in the data has. There it has no data to be sure about, so it should not be surer than for real people." },
-      outside: { draw: outsideChart, whenLabel: "Network trained", when: (m) => MODELS.find((x) => x.label === m.name)?.data.meta?.generated_at,
-        note: `How sure is the network about when a ${AGE0}-year-old dies? The spread of the predicted age at death, as the number of equally likely years it amounts to (exp of the entropy), for one person (one sex, one income level; averaged over both sexes and the 10 income levels), by birth year. Grey: birth years nobody in the training data has. There the data cannot tell the network anything, so any certainty comes from its assumptions: the line should rise, not stay low or drop.` },
+      places: { draw: places, note: "<b>Uncertainty in age-at-death, for the training people, the test people and the whole input space.</b> More uncertainty is better: the model assumes less. The bars measure the spread of the predicted age-at-death distribution. The whole input space also evaluates the model in regions where we have no data (neither test nor train)." },
+      outside: { draw: outsideChart,
+        note: `<b>Uncertainty in age-at-death of an ${AGE0}-year-old, by birth year.</b> More uncertainty is better: the model assumes less. Uncertainty values represent averaged quantities across sex and income level. Grey shaded area: birth years outside of the training data (extrapolation).` },
     },
   };
 
@@ -477,22 +368,17 @@ const e = ev as any;
   const idOf = (name: string) => MODELS.find((x) => x.label === name)?.id;
   let pickedId = "standard";
   const current = () => shown.find((m) => idOf(m.name) === pickedId) ?? shown[0];
-  const view: Record<string, string> = { fit: "sex", prediction: "lifeExpectancy", assumption: "places" };
+  const view: Record<string, string> = { fit: "sex", prediction: "sex", assumption: "places" };
   // Which people the chart is about, so the reader knows what they are looking at
-  const chartTitle = (tab: string, v: string) =>
-    tab === "fit" ? "Training data"
-    : tab === "prediction" ? (["lifeExpectancy", "deaths"].includes(v) ? "Official US numbers (UNWPP)" : "Test data")
-    : "Certainty inside and outside the data";
-  const stamp = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short",
-    year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const chartTitle = (tab: string) =>
+    tab === "fit" || tab === "prediction" ? ""  // their tabs say it
+    : "Uncertainty of predictions (entropy)";
   const renderChart = (tab: string) => {
     const c = CHARTS[tab][view[tab]];
     document.getElementById(`${tab}-chart`)!.innerHTML = c.draw(current());
-    document.getElementById(`${tab}-note`)!.textContent = c.note;
-    const when = (c.when ?? (() => E.meta?.generated_at))(current());
-    document.getElementById(`${tab}-stamp`)!.textContent = when ? `${c.whenLabel ?? "Computed"} ${stamp(when)}` : "Computed: unknown";
+    document.getElementById(`${tab}-note`)!.innerHTML = c.note;  // our own text, may hold <b>
     const title = document.getElementById(`${tab}-title`)!;
-    title.textContent = chartTitle(tab, view[tab]);
+    title.textContent = chartTitle(tab);
     title.hidden = !title.textContent;
   };
   document.querySelectorAll<HTMLElement>(".pill[data-chart]").forEach((pill) => {
@@ -504,8 +390,19 @@ const e = ev as any;
       renderChart(tab);
     }));
   });
-  const renderModel = () => Object.keys(METRICS).forEach((tab) => { renderMetrics(tab, current()); renderChart(tab); });
-  pickedId = modelPicker(select, shown.map((m) => idOf(m.name)).filter((id): id is string => !!id),
+  // Prediction: interpolation or extrapolation, each with its own charts (and its last one shown)
+  const kinds = document.querySelectorAll<HTMLButtonElement>(".kinds button");
+  kinds.forEach((b) => b.addEventListener("click", () => {
+    kinds.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+    document.querySelectorAll<HTMLElement>(".pill[data-in]").forEach((pill) => {
+      pill.hidden = pill.dataset.in !== b.dataset.kind;
+      if (!pill.hidden) view.prediction = pill.querySelector<HTMLButtonElement>('[aria-pressed="true"]')!.dataset.view!;
+    });
+    renderChart("prediction");
+  }));
+  const renderModel = () => Object.keys(CHARTS).forEach(renderChart);
+  // each family at its chosen setting only: no setting box
+  pickedId = modelPicker(select, shown.map((m) => idOf(m.name)).filter((id): id is string => !!id && isChosen(id)),
     (id) => { pickedId = id; renderModel(); });
   renderModel();
 </script>
@@ -518,25 +415,21 @@ const e = ev as any;
   .subtabs button { border: 0; background: #eef1f6; color: #13294d; padding: 7px 18px; cursor: pointer;
     border-radius: 6px 6px 0 0; font: inherit; font-weight: 600; }
   .subtabs button.active { background: #13294d; color: #fff; }
-  :global(.md.question) { margin: 12px 0 4px; }
-  .stamp { margin: 2px 0 0; font-size: 0.8rem; color: #999; }
   .chart-title { margin: 0 0 8px; font-size: 1.05rem; color: #13294d; }
-  .card + .metrics { margin-top: 16px; }
   .pill { display: inline-flex; flex-wrap: wrap; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
+  .pill[hidden] { display: none; }
+  /* the second row of tabs, like Pre-training / Training in the menu (layouts/VitacastLayout.astro, .tabs.sub) */
+  .subtabs:has(~ section[data-panel="prediction"]:not([hidden])) { margin-bottom: 0; }
+  .kinds { display: flex; gap: 4px; padding-top: 6px; border-bottom: 1px solid var(--border); }
+  .kinds button { font: inherit; font-size: 0.92em; font-weight: 500; line-height: 1.6; padding: 4px 14px; border: 0;
+    border-radius: 6px 6px 0 0; background: none; color: var(--navy); cursor: pointer; }
+  .kinds button:hover, .kinds button[aria-pressed="true"] { background: #eef1f6; }
   .pill button { font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
     background: #fff; color: #13294d; cursor: pointer; }
   .pill button:hover { background: #eef1f6; }
   .pill button[aria-pressed="true"] { background: #13294d; color: #fff; }
-  .metrics :global(table) { border-collapse: collapse; margin: 0 0 12px; }
-  .metrics :global(th), .metrics :global(td) { padding: 4px 14px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
-  .metrics :global(th) { color: #13294d; }
-  .metrics :global(.group td) { font-weight: 700; color: #13294d; padding-top: 12px; border-bottom: 1px solid #ccd3df; }
-  .metrics :global(.num) { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .metrics :global(.best) { font-weight: 700; color: #3a8f6b; }
-  .metrics :global(.sub) { font-size: 0.85em; color: #888; }
-  .metrics :global(.rank) { white-space: nowrap; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
-  .chart :global(.tick) { font-size: 12px; fill: #666; }
+  .chart :global(.tick) { font-size: var(--tick-size); fill: #666; }
   .chart :global(.axis), .chart :global(.axis-label) { font-size: 12px; fill: #333; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
   .chart :global(.legend) { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85em; color: #444; margin: 4px 0; }

@@ -65,8 +65,8 @@ const path = (ys: number[]) => ys.map((v, i) => `${i ? "L" : "M"}${sx(x[i]).toFi
   figcaption { font-weight: 600; margin-bottom: 6px; }
   svg { width: 100%; height: auto; max-width: 720px; display: block; }
   .grid { stroke: #e6e6e6; }
-  .tick { font-size: 12px; fill: #666; }
-  .axis { font-size: 12px; fill: #333; }
+  .tick { font-size: var(--tick-size); fill: #666; }
+  .axis { font-size: var(--axis-size); fill: #333; }
   .end { font-size: 11px; font-weight: 600; }
   path:hover { stroke-width: 3.5; }
 </style>

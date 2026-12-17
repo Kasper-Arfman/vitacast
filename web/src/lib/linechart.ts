@@ -29,10 +29,13 @@ export interface Band {
 export function lineChart(x: number[], lines: Line[], opts: {
   xLabel?: string; yLabel?: string; yMax?: number; yMin?: number; yFormat?: (v: number) => string;
   markers?: { x: number; label: string }[]; height?: number;
+  axisNote?: boolean;  // false: no "(left/right axis)" after the legend names (the colours tell)
+  width?: number;  // in SVG units (default 760); drawn at 1:1 it keeps the text at its CSS size
   shades?: { from: number; to: number; label: string }[]; // grey bands, e.g. extrapolated ranges
   logX?: boolean;  // logarithmic x axis (x <= 0 is left out), e.g. epochs
   yTicks?: number[];  // gridlines at these y values (default: 5 evenly spaced)
   xTicks?: number[];  // x labels at these values (default: chosen from the range)
+  xFormat?: (v: number) => string;  // x label text (default: the number as is; years must stay 2020, not 2,020)
   // Second y axis on the right, for lines with right: true (its own range, so only shapes compare)
   y2?: { min: number; max: number; label?: string; format?: (v: number) => string; color?: string };
   bands?: Band[];
@@ -48,8 +51,8 @@ export function lineChart(x: number[], lines: Line[], opts: {
   const { xLabel = "", yLabel = "", yMax = 1, yMin = 0, height = 320, markers = [], shades = [],
     yFormat = (v: number) => `${Math.round(v * 100)}%`, logX = false, y2 } = opts;
   const extra = opts.endLabels?.length ? opts.endLabelWidth ?? 90 : 0;
-  const width = 760 + extra;
-  const m = { top: 16, right: (y2 ? 60 : 20) + extra, bottom: 42, left: 54 };
+  const width = (opts.width ?? 760) + extra;
+  const m = { top: 16, right: (y2 ? 60 : 20) + extra, bottom: 42, left: 64 };  // room for tick labels like 1372.5 and the axis title
   const iw = width - m.left - m.right, ih = height - m.top - m.bottom;
   const pos = logX ? x.filter((v) => v > 0) : x;
   const x0 = pos[0], x1 = pos[pos.length - 1];
@@ -78,7 +81,7 @@ export function lineChart(x: number[], lines: Line[], opts: {
   const grid = yTicks.map((t) =>
     `<line x1="0" x2="${iw}" y1="${sy(t)}" y2="${sy(t)}" stroke="#e6e6e6"/>` +
     `<text x="-8" y="${sy(t)}" class="tick" text-anchor="end" dominant-baseline="middle">${yFormat(t)}</text>`).join("") +
-    xTicks.map((t) => `<text x="${sx(t)}" y="${ih + 18}" class="tick" text-anchor="middle">${t}</text>`).join("") +
+    xTicks.map((t) => `<text x="${sx(t)}" y="${ih + 18}" class="tick" text-anchor="middle">${opts.xFormat ? opts.xFormat(t) : t}</text>`).join("") +
     // Right axis: ticks at the same heights as the left grid, in its own units (and colour)
     (y2 ? yTicks.map((t) => {
       const v = y2.min + ((t - yMin) / (yMax - yMin)) * (y2.max - y2.min);
@@ -94,7 +97,9 @@ export function lineChart(x: number[], lines: Line[], opts: {
 
   const marks = markers.filter((mk) => !logX || mk.x > 0).map((mk) =>
     `<line x1="${sx(mk.x)}" x2="${sx(mk.x)}" y1="0" y2="${ih}" stroke="#999" stroke-dasharray="3 3"/>` +
-    `<text x="${sx(mk.x) + 4}" y="12" class="mark">${esc(mk.label)}</text>`).join("");
+    // label left of the line (near the left edge: right of it), so it is never cut off at the right
+    (sx(mk.x) > 100 ? `<text x="${sx(mk.x) - 4}" y="12" class="mark" text-anchor="end">${esc(mk.label)}</text>`
+      : `<text x="${sx(mk.x) + 4}" y="12" class="mark">${esc(mk.label)}</text>`)).join("");
 
   // Bands: one closed shape per unbroken stretch where both edges have a value
   const bandSvg = (opts.bands ?? []).map((b) => {
@@ -133,14 +138,14 @@ export function lineChart(x: number[], lines: Line[], opts: {
 
   const axes =
     `<text x="${iw / 2}" y="${ih + 36}" class="axis" text-anchor="middle">${esc(xLabel)}</text>` +
-    `<text transform="translate(-42,${ih / 2}) rotate(-90)" class="axis" text-anchor="middle">${esc(yLabel)}</text>` +
+    `<text transform="translate(-52,${ih / 2}) rotate(-90)" class="axis" text-anchor="middle">${esc(yLabel)}</text>` +
     (y2?.label ? `<text transform="translate(${iw + 52},${ih / 2}) rotate(90)" class="axis" text-anchor="middle"` +
       `${y2.color ? ` style="fill:${y2.color}"` : ""}>${esc(y2.label)}</text>` : "");
 
   const bandLegend = (opts.bands ?? []).filter((b) => b.legend !== false).map((b) =>
     `<span><i style="background:${b.color};opacity:${Math.min(1, 2.5 * (b.opacity ?? 0.15))}"></i>${esc(b.label)}</span>`).join("");
   const legend = `<div class="legend">${bandLegend}${lines.filter((l) => l.legend !== false).map((l) =>
-    `<span><i style="background:${l.color};opacity:${l.opacity ?? 1}${l.points ? ";border-radius:50%" : ""}"></i>${esc(l.label)}${y2 ? (l.right ? " (right axis)" : " (left axis)") : ""}</span>`).join("")}</div>`;
+    `<span><i style="background:${l.color};opacity:${l.opacity ?? 1}${l.points ? ";border-radius:50%" : ""}"></i>${esc(l.label)}${y2 && opts.axisNote !== false ? (l.right ? " (right axis)" : " (left axis)") : ""}</span>`).join("")}</div>`;
 
   // End labels: in height order, each at least GAP below the previous, then shifted back up
   // as a block if the last one ran past the bottom

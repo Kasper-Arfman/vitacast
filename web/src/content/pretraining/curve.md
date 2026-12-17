@@ -1,4 +1,4 @@
-Risk of dying within the year at each age (log scale). Dots are data, the dashed line is the
+**Risk of dying within the year, by age.** Log scale. Dots are data, the dashed line is the
 model. **Pre-network** (dashed): the pre-trained age-only network. Faint dots: deaths ÷
 person-years per age of each source the network learned from. **Pooled**: all training data
 together (total deaths ÷ total person-years per age). A rate of 0 (no deaths at that age in the

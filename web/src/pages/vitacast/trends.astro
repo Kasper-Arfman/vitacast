@@ -29,7 +29,7 @@ import p from "../../data/predictor.json";
   import { Trends, type PredictorData } from "../../lib/predictor";
   import { personForm, type Sex } from "../../lib/personForm";
 
-  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }).data;
+  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }, "chosen", true).data;
   const un = unData as unknown as {
     years: number[]; Female: number[][]; Male: number[][]; population: Record<Sex, number[][]>;
   };
@@ -154,8 +154,8 @@ import p from "../../data/predictor.json";
   .stats :global(.stat span) { font-size: 0.85em; color: #666; }
   /* 760 + the end labels' room (END_LABELS), so the plot itself stays as wide as before */
   .chart :global(svg) { width: 100%; max-width: 830px; height: auto; display: block; }
-  .chart :global(.tick) { font-size: 12px; fill: #666; }
-  .chart :global(.axis) { font-size: 16px; fill: #000; }
+  .chart :global(.tick) { font-size: var(--tick-size); fill: #666; }
+  .chart :global(.axis) { font-size: var(--axis-size); fill: #000; }
   .chart :global(.point-label) { font-size: 12px; font-weight: 600; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
   .chart :global(.legend:empty) { display: none; }

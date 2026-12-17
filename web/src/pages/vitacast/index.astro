@@ -37,7 +37,7 @@ const AGE_DEFAULT = 0;  // a newborn: the forecast opens on life expectancy at b
   import { personForm } from "../../lib/personForm";
   import { ageAtDeath, lifeExpectancy, predictSurvival, type Person } from "../../lib/predictor";
 
-  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }, "best").data;
+  let d = modelSelect(document.getElementById("model") as HTMLSelectElement, (m) => { d = m.data; schedule(); }, "best", true).data;
   const X_MAX = d.age_max;
   const XS = Array.from({ length: X_MAX + 1 }, (_, i) => i);
 
@@ -121,8 +121,8 @@ const AGE_DEFAULT = 0;  // a newborn: the forecast opens on life expectancy at b
   .stat b { display: block; font-size: 1.6em; color: #13294d; }
   .stat span { font-size: 0.85em; color: #666; }
   .chart :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
-  .chart :global(.tick) { font-size: 12px; fill: #666; }
-  .chart :global(.axis) { font-size: 12px; fill: #333; }
+  .chart :global(.tick) { font-size: var(--tick-size); fill: #666; }
+  .chart :global(.axis) { font-size: var(--axis-size); fill: #333; }
   .chart :global(.mark) { font-size: 11px; fill: #666; }
   .chart :global(.value) { display: none; }
   .chart :global(.legend) { display: flex; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }

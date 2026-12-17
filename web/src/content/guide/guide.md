@@ -11,8 +11,8 @@ We evaluate the quality of a model based on three key metrics:
 To find the ideal model, we first trained models that optimize these metrics separately:
 
 1. **Fit**: Cross-Entropy model. It learns the data as closely as it can. Downside: prediction, it fits any pattern it sees, even accidental ones.
-2. **Prediction**: Regularized model. It enforces smoothness, so it can fit trends but not noise. Downside: assumption, it can claim a level of certainty that the data does not support.
-3. **Assumption**: Maximum Entropy model. This model never suggests a pattern unless the data require it. Hence, one can be confident that anything the model says is correct. Downside: prediction, if the data leave any room for doubt, then doubt is all  this model will give you.
+2. **Prediction**: Regularized model. It enforces smoothness, so it can fit trends but not noise. Downside: assumption, it can claim a level of certainty beyond what the data supports.
+3. **Assumption**: Maximum Entropy model. This model never suggests a pattern unless the data require it. Hence, if this model is confident, you know you can trust it. But if the data leave any room for doubt, then this model will be maximally useless (by maximizing uncertainty).
    
 Lastly, we combine these concepts to build a fourth and final model that excells in all criteria:
 
@@ -24,8 +24,7 @@ You will be able to measure the performance of each model and compare their stre
 
 - **[Data](/vitacast/explore/)**: the surveys and official tables, to browse and query yourself.
 - **[Models](/vitacast/model/)**: how each model works and what it is trained to do.
-- **[Training](/vitacast/training/)**: how training went, and how well each model matches the
-  data it learned from.
+- **[Training](/vitacast/training/)**: how training went: the learning curves and settings of each model.
 - **[Validation](/vitacast/validation/)**: one model in detail, on fit, prediction and assumption.
 - **[Compare models](/vitacast/compare/)**: the four models side by side, and why we chose their
   settings.

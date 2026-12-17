@@ -1,4 +1,4 @@
-"""Recompute the Training tab's "Fit to the data" charts of stored networks, without training.
+"""Recompute the Validation tab's sex, income and birth-year charts of stored networks, without training.
 
 Run:  .venv\\Scripts\\python scripts\\refresh_fit_charts.py [ids]   (default: every stored network)
 Uses the saved training/test split and models/<id>.pt; rewrites only fit_by_group and fit_by_x

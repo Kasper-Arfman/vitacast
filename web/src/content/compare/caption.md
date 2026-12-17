@@ -1,0 +1,1 @@
+**Model comparison.** Each model scored on fit, prediction and assumption, at its chosen setting. Best per row in <b class="best-key">green</b>, worst in <b class="worst-key">red</b> if more than {{worst_gap}} worse.

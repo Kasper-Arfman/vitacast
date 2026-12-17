@@ -1,0 +1,1 @@
+**Fit against smoothness, one dot per λ.** Each dot is a Regularized network (CrossEnt at λ = 0): its training cross-entropy (lower = better fit) against how much its predictions bend (left = smoother). The network shown is green.

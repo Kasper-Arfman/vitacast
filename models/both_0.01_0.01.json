@@ -1,0 +1,34 @@
+{
+  "id": "both_0.01_0.01",
+  "label": "Both (T=0.01, λ=0.01)",
+  "settings": {
+    "features": [
+      "birth_decade",
+      "male",
+      "income_poverty_ratio"
+    ],
+    "maxent_T": 0.01,
+    "maxent_points": 1024,
+    "patience": 1000,
+    "max_minutes": 180.0,
+    "batch_size": null,
+    "cells_weight": 1.0,
+    "min_pull": 0.05,
+    "equal_pull": false,
+    "seed": 42,
+    "start": "age_only",
+    "equal_sampling": true,
+    "child_years": null,
+    "population_weights": true,
+    "selection": "training loss (cross-entropy + lambda x curvature)",
+    "lr_schedule": {
+      "snr": 3,
+      "halve_after": 1000,
+      "factor": 0.5,
+      "min_factor": 0.01
+    },
+    "regu_lambda": 0.01,
+    "regu_curvature": true
+  },
+  "trained_at": "2026-12-16 20:23"
+}

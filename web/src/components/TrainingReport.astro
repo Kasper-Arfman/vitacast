@@ -4,7 +4,9 @@
 // data table (TrainingData) elsewhere itself. stats={false}: the page places the stat cards
 // (#stats, #stop) itself.
 import TrainingData from "./TrainingData.astro";
-const { dataTable = true, stats = true } = Astro.props;
+// settings={false}: the page places the settings table (#settings) itself.
+// statsBeside: the stat cards stacked on the right of the learning curves (as on Forecast).
+const { dataTable = true, stats = true, settings = true, statsBeside = false } = Astro.props;
 ---
 
 {stats && <div class="stats" id="stats"></div>}
@@ -12,34 +14,56 @@ const { dataTable = true, stats = true } = Astro.props;
 
 {dataTable && <TrainingData />}
 
-<h3>Learning curves</h3>
-<div class="card">
-  <div class="curve-pill" id="curve-pill" role="group" aria-label="Source"></div>
-  <div id="loss" class="chart"></div>
+<div class:list={["curve-row", { beside: statsBeside }]}>
+  <div class="card">
+    <div class="curve-bar"><h4 class="curve-title">Learning curves</h4>
+      <div class="curve-pill" id="metric-pill" role="group" aria-label="Measure" hidden></div>
+      <label class="curve-log"><input type="checkbox" id="loss-logx" /> log x</label></div>
+    <div id="loss" class="chart"></div>
+  </div>
+  {statsBeside && <div class="stats stack" id="stats"></div>}
 </div>
+{statsBeside && <p class="note caption"><b>Loss on the training and test data, per epoch.</b> <span id="stop"></span></p>}
 
-<h3>Settings</h3>
-<div id="settings"></div>
+{settings && <h3>Settings</h3>}
+{settings && <div id="settings"></div>}
 
 <style>
   :global(.stats) { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
   :global(.stats .stat) { border: 1px solid #ddd; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
   :global(.stats .stat b) { display: block; font-size: 1.6em; color: #13294d; }
   :global(.stats .stat span) { font-size: 0.85em; color: #666; }
+  /* The stat cards stacked beside the figure, all 10px apart. The cards keep their own height;
+     the chart's width is set (lib/trainingReport.ts, sizeToStats) so the figure is as tall. */
+  .curve-row.beside { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; }
+  .curve-row.beside > .card { margin: 0; flex: 0 1 auto; min-width: 0; }
+  @media (max-width: 720px) { .curve-row.beside { flex-direction: column; align-items: stretch; } }
+  :global(.stats.stack) { flex-direction: column; flex-wrap: nowrap; gap: 10px; margin: 0; flex: 0 0 190px; }
+  :global(.stats.stack .stat) { min-width: 0; padding: 8px 14px; }
+  .curve-title { margin: 0; color: #13294d; font-size: 1.05em; }
+  .curve-row { margin-top: 20px; }
+  .caption { font-size: 0.85em; color: #666; margin: 6px 0 0; }
   :global(.hint) { color: #777; font-size: 0.85em; }
-  :global(.curve-pill) { display: inline-flex; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; margin-bottom: 10px; }
-  :global(.curve-pill button) { font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
+  :global(.curve-bar) { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  :global(.curve-pill) { display: inline-flex; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; }
+  :global(.curve-pill[hidden]) { display: none; }
+  :global(.curve-pill button) { font: inherit; font-size: 0.85em; font-weight: 600; padding: 2px 14px; border: 0;
     background: #fff; color: #13294d; cursor: pointer; }
   :global(.curve-pill button:hover) { background: #eef1f6; }
   :global(.curve-pill button[aria-pressed="true"]) { background: #13294d; color: #fff; }
+  :global(.curve-log) { font-size: 0.9em; color: #13294d; cursor: pointer; margin-left: auto; }  /* top right */
   :global(table) { border-collapse: collapse; margin: 8px 0; font-size: 0.92em; }
   :global(th), :global(td) { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid #eee; vertical-align: top; }
   :global(th) { color: #13294d; }
   :global(.bar) { display: inline-block; height: 10px; background: #13294d; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
-  :global(.settings td:first-child) { font-weight: 600; color: #13294d; padding-right: 20px; }
+  :global(.settings) { border-collapse: collapse; max-width: 860px; }
+  :global(.settings td) { padding: 7px 0; border-bottom: 1px solid #eee; vertical-align: top; line-height: 1.5; }
+  :global(.settings tr:last-child td) { border-bottom: none; }
+  :global(.settings td:first-child) { font-weight: 600; color: #13294d; padding-right: 24px; white-space: nowrap; }
+  :global(.settings .formula) { font-family: "Cambria Math", "STIX Two Math", Georgia, serif; font-size: 1.05em; color: #13294d; }
   :global(.chart svg) { width: 100%; max-width: 760px; height: auto; display: block; }
-  :global(.chart .tick) { font-size: 12px; fill: #666; }
-  :global(.chart .axis) { font-size: 12px; fill: #333; }
+  :global(.chart .tick) { font-size: var(--tick-size); fill: #666; }
+  :global(.chart .axis) { font-size: var(--axis-size); fill: #333; }
   :global(.chart .mark) { font-size: 11px; fill: #666; }
   :global(.chart .legend) { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85em; color: #444; margin: 4px 0; }
   :global(.chart .legend i) { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }

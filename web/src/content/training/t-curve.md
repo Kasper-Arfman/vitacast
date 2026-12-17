@@ -1,0 +1,1 @@
+**Fit against assumption, one dot per T.** Each dot is a MaxEnt network (CrossEnt at T = 0): its training cross-entropy (lower = better fit) against the entropy of its predictions over the whole input space (left = assumes less). The network shown is green.

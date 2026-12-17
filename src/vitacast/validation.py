@@ -217,7 +217,9 @@ def fit_by_x(mdl, people: pd.DataFrame) -> dict:
         death_age = np.clip(np.floor(exit_).astype(int) - model.AGE_MIN, 0, len(ages) - 1)
         D = np.zeros_like(E)
         D[np.flatnonzero(died), death_age[died]] = 1
-        P = E * -np.log1p(-np.clip(H, 0, 1 - 1e-9))  # rate per person-year, like deaths / person-years
+        # rate per person-year, like deaths / person-years. float64: in float32 1 - 1e-9 is 1, and a
+        # predicted risk of exactly 1 would give -log(0) = inf (gaps in the curves)
+        P = E * -np.log1p(-np.clip(H.astype(np.float64), 0, 1 - 1e-9))
         for k, (col, scale, edges) in FIT_X.items():
             xb = _bin(c[col].to_numpy() * scale, edges)
             ok = (xb >= 0) & (xb < len(edges) - 1)
@@ -248,7 +250,7 @@ def fit_by_x(mdl, people: pd.DataFrame) -> dict:
                 for cc in chunks(c):
                     E = np.clip(np.minimum(cc[model.EXIT].to_numpy()[:, None], ages[None, :] + 1)
                                 - np.maximum(cc[model.ENTRY].to_numpy()[:, None], ages[None, :]), 0, 1)[:, cols]
-                    num += float((E * -np.log1p(-np.clip(mdl.hazards(cc)[:, cols], 0, 1 - 1e-9))).sum())
+                    num += float((E * -np.log1p(-np.clip(mdl.hazards(cc)[:, cols].astype(np.float64), 0, 1 - 1e-9))).sum())
                     den += float(E.sum())
                 predicted[j, b] = num / den if den > 0 else np.nan
         rate = lambda v: [[round(float(x), 6) if e else None for x, e in zip(row, en)] for row, en in zip(v / np.maximum(py, 1e-9), enough)]

@@ -5,8 +5,7 @@ import VitacastLayout from "../../layouts/VitacastLayout.astro";
 import Md from "../../components/Md.astro";
 import pred from "../../data/predictor.json";
 import ev from "../../data/evaluation.json";
-import { MODELS, isChosen, hiddenEval } from "../../lib/models";
-import { lCurveSvg, LAMBDA_X_LABEL, LAMBDA_Y_LABEL, POINT_COLOR, CHOSEN_COLOR, type LPt } from "../../lib/lcurve";
+import { MODELS, isChosen, hiddenEval, settingText } from "../../lib/models";
 const sc = ev.self_consistency;
 // US deaths: mean |predicted / UNWPP - 1| over the years UNWPP counted, split into calendar years
 // with survey follow-up (seen) and without (not seen: before and after). NaN if not computed.
@@ -20,18 +19,27 @@ const deathGap = (name: string, seen: boolean) => {
 };
 const counted = sc.years.filter((_, i) => sc.un_deaths[i] != null);
 const unseenSpan = `${counted[0]}–${seen0 - 1} and ${seen1 + 1}–${counted.at(-1)}`;
-const un = ev.un as Record<string, { mean_abs_gap_years: number }>;
+const un = ev.un as Record<string, { mean_abs_gap_years: number; by_year?: Record<string, number> }>;
+// UNWPP remaining life expectancy: mean |gap| over the compared years with (seen) or without survey follow-up
+const unGap = (name: string, seen: boolean) => {
+  const g = Object.entries(un[name]?.by_year ?? {}).filter(([y]) => isSeen(+y) === seen).map(([, v]) => v);
+  return g.length ? g.reduce((a, b) => a + b, 0) / g.length : NaN;
+};
+const unYears = (seen: boolean) => ev.un_years.filter((y) => isSeen(y) === seen).join(", ");
 
 type Kpi = { group: string; label: string; help: string; get: (m: (typeof ev.models)[number]) => number;
   fmt: (x: number) => string; better: "low" | "high" | null; tab: string };
 const f4 = (x: number) => x.toFixed(4);
-// Same split as the Validation tab: Fit (the training people), Prediction (data the network has
-// not seen: the test people and the official US numbers), Assumption (how wide the predictions are)
+// Four groups, each the job of one family (shaded at it): Fit (the training people: CrossEnt),
+// Prediction (interpolation): the test people, unseen but from the same surveys, so where the
+// training data are (Regularized), Assumption (how wide the predictions are: MaxEnt), Prediction
+// (extrapolation): the whole US population (UNWPP), outside the input space the surveys cover,
+// also in the years they followed people (Combined)
 const pp = (x: number) => `${(100 * x).toFixed(100 * x < 1 ? 2 : 1)} pp`;
 type Split = { cross_entropy: number; integrated_brier: number; risk_gap?: Record<string, number | null> };
 const set = (m: (typeof ev.models)[number], s: "fit" | "prediction") => (m as any)[s] as Split | undefined;
 const scores = (s: "fit" | "prediction", who: string): Kpi[] => {
-  const g = s === "fit" ? "Fit" : "Prediction", tab = s;
+  const g = s === "fit" ? FIT : INTER, tab = s;
   return [
     { group: g, label: "Accuracy (cross-entropy)", better: "low", fmt: f4, tab,
       help: `Probability given to what actually happened, nats per person, ${who}`,
@@ -44,27 +52,33 @@ const scores = (s: "fit" | "prediction", who: string): Kpi[] => {
       get: (m) => set(m, s)?.integrated_brier ?? NaN },
   ];
 };
+const FIT = "Fit", INTER = "Prediction (interpolation)", ASSUME = "Assumption", EXTRA = "Prediction (extrapolation)";
+// The family each group is the job of: its cells are shaded
+const OWNER: Record<string, string> = { [FIT]: "CrossEnt", [INTER]: "Regularized", [ASSUME]: "MaxEnt", [EXTRA]: "Combined" };
 const KPIS: Kpi[] = [
   ...scores("fit", "the training people"),
   ...scores("prediction", `the ${ev.n_test.toLocaleString("en")} test people`),
-  { group: "Prediction", label: "UNWPP life expectancy gap", better: "low", fmt: (x) => `${x.toFixed(2)} y`, tab: "prediction",
-    help: `Mean |network − UNWPP| remaining life expectancy at ages ${ev.un_ages.join(", ")}, years ${ev.un_years.join(", ")} (never trained on)`,
-    get: (m) => un[m.name]?.mean_abs_gap_years ?? NaN },
-  { group: "Prediction", label: `US deaths, years seen (${seen0}–${seen1})`, better: "low", fmt: (x) => `${(100 * x).toFixed(0)}%`, tab: "prediction",
-    help: `Deaths the network expects among the real US population of each year (UNWPP, by age and sex) vs the deaths UNWPP counted: |difference|, averaged over the calendar years the surveys followed people (never trained on these counts)`,
-    get: (m) => deathGap(m.name, true) },
-  { group: "Prediction", label: "US deaths, years not seen", better: "low", fmt: (x) => `${(100 * x).toFixed(0)}%`, tab: "prediction",
-    help: `The same, averaged over ${unseenSpan}: years without any survey follow-up, where the network extrapolates`,
-    get: (m) => deathGap(m.name, false) },
-  { group: "Assumption", label: "Entropy, training people", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
+  { group: ASSUME, label: "Entropy, training people", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
     help: "Spread of the predicted age at death for the people it was trained on (nats); higher = assumes less",
     get: (m) => (m as any).fit?.entropy_people ?? NaN },
-  { group: "Assumption", label: "Entropy, test people", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
+  { group: ASSUME, label: "Entropy, test people", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
     help: "Spread of the predicted age at death for the test people (nats); higher = assumes less",
     get: (m) => m.entropy.test_people },
-  { group: "Assumption", label: "Entropy, whole input space", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
+  { group: ASSUME, label: "Entropy, whole input space", better: "high", fmt: (x) => x.toFixed(3), tab: "assumption",
     help: "The same at random points over all inputs, also where there is no data (birth years up to 2050)",
     get: (m) => m.entropy.random_points },
+  { group: EXTRA, label: "UNWPP life expectancy, years seen", better: "low", fmt: (x) => `${x.toFixed(2)} y`, tab: "prediction",
+    help: `Mean |network − UNWPP| remaining life expectancy at ages ${ev.un_ages.join(", ")}, years ${unYears(true)} (years with survey follow-up, but the whole population: outside the data the network learned from)`,
+    get: (m) => unGap(m.name, true) },
+  { group: EXTRA, label: "UNWPP life expectancy, years not seen", better: "low", fmt: (x) => `${x.toFixed(2)} y`, tab: "prediction",
+    help: `The same, in ${unYears(false)}: years without any survey follow-up, where the network extrapolates`,
+    get: (m) => unGap(m.name, false) },
+  { group: EXTRA, label: `US deaths, years seen (${seen0}–${seen1})`, better: "low", fmt: (x) => `${(100 * x).toFixed(0)}%`, tab: "prediction",
+    help: `Deaths the network expects among the real US population of each year (UNWPP, by age and sex) vs the deaths UNWPP counted: |difference|, averaged over the calendar years the surveys followed people (never trained on these counts)`,
+    get: (m) => deathGap(m.name, true) },
+  { group: EXTRA, label: "US deaths, years not seen", better: "low", fmt: (x) => `${(100 * x).toFixed(0)}%`, tab: "prediction",
+    help: `The US deaths comparison, averaged over ${unseenSpan}: years without any survey follow-up, where the network extrapolates`,
+    get: (m) => deathGap(m.name, false) },
 ];
 const score = (k: Kpi, m: (typeof ev.models)[number]) => k.get(m);
 // Only the networks are compared (the life table and Cox model are left out)
@@ -82,79 +96,57 @@ const worstOf = (k: Kpi) => {
 const WORST_GAP = 0.25;
 const isWorst = (k: Kpi, m: (typeof ev.models)[number]) => k.better !== null
   && Math.abs(worstOf(k) - bestOf(k)) > WORST_GAP * Math.abs(bestOf(k)) && score(k, m) === worstOf(k);
-const groups = [...new Set(KPIS.map((k) => k.group))];
-// Column order: CrossEnt (T = 0), then MaxEnt by increasing T
+const groups = [FIT, INTER, ASSUME, EXTRA];
+// Column order as on the Models tab (1-4): CrossEnt, Regu by lambda, MaxEnt by T, Both
 const isRegu = (name: string) => name.startsWith("Regu");
 const isBoth = (name: string) => name.startsWith("Both");  // MaxEnt and Regu together: on neither line
-// CrossEnt, MaxEnt by T, then the regularised networks (Regu) by lambda
-const order = (name: string) => isBoth(name) ? 2e6 : isRegu(name) ? 1e6 + +(name.match(/λ=([\d.e-]+)/)?.[1] ?? 0)
-  : +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0);
+const order = (name: string) => isBoth(name) ? 2e6 : name.startsWith("MaxEnt") ? 1e6 + +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0)
+  : +(name.match(/λ=([\d.e-]+)/)?.[1] ?? 0);
 const ranked = [...shown].sort((a, b) => order(a.name) - order(b.name));
 
-// ---- L-curves (lib/lcurve.ts): accuracy (training cross-entropy) against how much a network assumes
-// Points blue; the setting meant for use (lib/models.ts CHOSEN) green
+// The setting meant for use per family (lib/models.ts CHOSEN)
 const chosenName = new Set(MODELS.filter((m) => isChosen(m.id)).map((m) => m.label));
-// Table: one column per family, at its chosen T / lambda (motivated by the L-curves below)
-const FAMILY = (name: string) => name === "CrossEnt" ? "CrossEnt" : isBoth(name) ? "Combined"
+// Table: one column per family, at its chosen T / lambda
+const FAMILY = (name: string) => name.startsWith("CrossEnt") ? "CrossEnt" : isBoth(name) ? "Combined"
   : isRegu(name) ? "Regularized" : "MaxEnt";
 const cols = ranked.filter((m) => m.name === "CrossEnt" || chosenName.has(m.name));
-// Green only for the chosen network that this curve varies: the T-curve marks the chosen T
-// (MaxEnt T = 0.01 at lambda 0, Both T = 0.01 at lambda 0.3; not Regu, its T = 0), the
-// lambda-curve the chosen lambda (Regu lambda = 0.3)
-const mark = (p: LPt, ok = (_: string) => true): LPt => (chosenName.has(p.name) && ok(p.name) ? { ...p, color: CHOSEN_COLOR } : p);
-// T-curves, one per lambda (pill switch): lambda 0 = CrossEnt + MaxEnt by T; lambda 0.3 = Regu
-// (lambda 0.3, its T = 0) + Both (T, lambda 0.3) by T
-const lambdaOf = (name: string) => +(name.match(/λ=([\d.e-]+)/)?.[1] ?? 0);
-const tOf = (name: string) => +(name.match(/T=([\d.e-]+)/)?.[1] ?? 0);
-// y: the network's loss on the TRAINING data (the test data decides nothing) without the term on the curve's own x axis
-// (entropy and influence at the random points). T-curve: cross-entropy + lambda x influence;
-// lambda-curve: cross-entropy - T x entropy. T = lambda = 0: plain cross-entropy.
-// Regu and Both penalise curvature
-const lossT = (m: (typeof ranked)[number]) => m.accuracy.cross_entropy_train
-  + lambdaOf(m.name) * ((((m as any).curvature) as number | undefined) ?? 0);
-const lossLambda = (m: (typeof ranked)[number]) => m.accuracy.cross_entropy_train - tOf(m.name) * m.entropy.random_points;
-const T_LAMBDAS = [0];  // Combined has only its chosen T, so no T-curve at λ = 0.3
-const tCurvePts = (lam: number): LPt[] => ranked
-  .filter((m) => lam === 0 ? !isRegu(m.name) && !isBoth(m.name)
-    : m.name === `Regu (λ=${lam})` || (isBoth(m.name) && m.name.includes(`λ=${lam})`)))
-  .sort((a, b) => tOf(a.name) - tOf(b.name))
-  .map((m) => { const T = tOf(m.name);
-    return mark({ name: m.name, label: `T = ${T}`, x: m.entropy.random_points, y: lossT(m),
-      color: POINT_COLOR }, (n) => !isRegu(n)); });
-const tCurves = T_LAMBDAS.map((lam) => { const pts = tCurvePts(lam);
-  return { lam, svg: pts.length > 1 ? lCurveSvg(pts, "← assumes less     Entropy over the input space (nats)", "entropy", true)
-    : '<p class="note">Not trained yet for this λ.</p>' }; });
-// Regu: against curvature (what it penalises), by lambda (CrossEnt = lambda 0)
-const reguPts = ranked.filter((m) => (isRegu(m.name) || m.name === "CrossEnt") && (m as any).curvature != null)
-  .sort((a, b) => lambdaOf(a.name) - lambdaOf(b.name))
-  .map((m) => { const lam = lambdaOf(m.name);
-    return { name: m.name, label: `λ = ${lam}`, x: (m as any).curvature as number,
-      y: lossLambda(m), color: POINT_COLOR }; });
-const reguCurve = reguPts.length > 1
-  ? lCurveSvg((reguPts as LPt[]).map((p) => mark(p)), LAMBDA_X_LABEL, "curvature", false, LAMBDA_Y_LABEL, true)
-  : '<p class="note">Not computed yet: rerun scripts/evaluate_models.py.</p>';
+// A box per column (under the first header) picks the family's setting shown; the script redraws
+// the column and the best/worst marks from TABLE: per network its value (raw, for the marks) and text per row
+const variants = cols.map((c) => ranked.filter((m) => FAMILY(m.name) === FAMILY(c.name))
+  .map((m) => ({ name: m.name, text: `${settingText(MODELS.find((x) => x.label === m.name)?.id ?? "") || m.name}${chosenName.has(m.name) ? " (chosen)" : ""}` })));
+const TABLE = { better: KPIS.map((k) => k.better), worstGap: WORST_GAP,
+  values: Object.fromEntries(ranked.map((m) => [m.name, KPIS.map((k) => {
+    const x = k.get(m);
+    return Number.isFinite(x) ? [x, k.fmt(x)] : [null, "–"];
+  })])) };
 ---
 
 <VitacastLayout title="Compare models">
   <!-- text: web/src/content/compare/*.md -->
-  <Md name="compare/intro" values={{ n_test: ev.n_test.toLocaleString("en"), deaths_test: ev.deaths_test.toLocaleString("en"),
-    worst_gap: `${Math.round(100 * WORST_GAP)}%` }} />
+  <Md name="compare/intro" />
 
   <div class="scroll">
-    <table class="cmp">
+    <table class="cmp" id="cmp" data-table={JSON.stringify(TABLE)}>
+      <caption><Md name="compare/caption" values={{ worst_gap: `${Math.round(100 * WORST_GAP)}%` }} /></caption>
       <tbody>
-        {groups.map((g) => (
+        {groups.map((g, gi) => (
           <>
-            {/* the model names on every group's line (Fit, Prediction, Assumption) */}
-            <tr class="group"><th>{g}</th>
-              {cols.map((m) => <th class="col" title={m.name.replace(/^Both/, "Combined")}>{FAMILY(m.name)}</th>)}</tr>
+            {/* the model names on every group's line (Fit, Prediction, Assumption). The first group: names,
+                then the setting boxes, then the group's name and its line (the boxes are part of the header) */}
+            <tr class:list={["group", { top: gi === 0 }]}><th>{gi === 0 ? "" : g}</th>
+              {cols.map((m, c) => <th class="col" data-c={c} title={m.name.replace(/^Both/, "Combined")}>{FAMILY(m.name)}</th>)}</tr>
+            {gi === 0 && <tr class="group pick"><th>{g}</th>
+              {variants.map((v, c) => <td>{v.length > 1
+                ? <select data-c={c} aria-label={`${FAMILY(cols[c].name)} setting`} autocomplete="off">
+                    {v.map((o) => <option value={o.name} selected={o.name === cols[c].name}>{o.text}</option>)}</select>
+                : <span class="only">–</span>}</td>)}</tr>}
             {KPIS.filter((k) => k.group === g).map((k) => (
               <tr>
                 <th class="kpi" title={k.help}><a href={`/vitacast/validation/#${k.tab}`}>{k.label}</a>
                   <span class="dir">{k.better === "low" ? "↓" : k.better === "high" ? "↑" : ""}</span></th>
-                {cols.map((m) => {
+                {cols.map((m, c) => {
                   const x = k.get(m);
-                  return <td class:list={{ best: isBest(k, m), worst: isWorst(k, m) }}>{Number.isFinite(x) ? k.fmt(x) : "–"}</td>;
+                  return <td data-k={KPIS.indexOf(k)} data-c={c} class:list={{ best: isBest(k, m), worst: isWorst(k, m), own: OWNER[g] === FAMILY(m.name) }}>{Number.isFinite(x) ? k.fmt(x) : "–"}</td>;
                 })}
               </tr>
             ))}
@@ -170,37 +162,40 @@ const reguCurve = reguPts.length > 1
     </table>
   </details>
 
-  <h3>L-curves: accuracy against assumptions</h3>
-  <div class="lcurves">
-    <div class="card lcurve">
-      <h4>λ-curve (Regu)</h4>
-      <Fragment set:html={reguCurve} />
-      <Md name="compare/lambda-curve" class="note" />
-    </div>
-    <div class="card lcurve">
-      <div class="curve-head">
-        <h4>T-curve (MaxEnt)</h4>
-        {tCurves.length > 1 && <div class="pill" id="t-lambda" role="group" aria-label="Regularisation">
-          {tCurves.map((c, i) => <button type="button" data-lam={String(c.lam)} aria-pressed={String(i === 0)}>λ = {c.lam}</button>)}
-        </div>}
-      </div>
-      {tCurves.map((c, i) => <div class="t-curve" data-lam={String(c.lam)} hidden={i !== 0}><Fragment set:html={c.svg} /></div>)}
-      <Md name="compare/t-curve" class="note" />
-    </div>
-  </div>
-
-  <Md name="compare/footnote" class="note" values={{ first_year: pred.data_years[0], last_year: pred.data_years[1] }} />
   <p class="stamp">Last updated {new Date(ev.meta.generated_at).toLocaleString("en-GB", { day: "numeric", month: "short",
     year: "numeric", hour: "2-digit", minute: "2-digit" })} (when the networks were last evaluated)</p>
 </VitacastLayout>
 
 <script>
-  // T-curve: one curve per lambda, switched with the pill
-  const tPill = document.querySelectorAll<HTMLButtonElement>("#t-lambda button");
-  tPill.forEach((b) => b.addEventListener("click", () => {
-    tPill.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
-    document.querySelectorAll<HTMLElement>(".t-curve").forEach((c) => { c.hidden = c.dataset.lam !== b.dataset.lam; });
-  }));
+  // The table: a setting picked in a column's box shows that network there, and the marks are redone
+  type Table = { better: ("low" | "high" | null)[]; worstGap: number; values: Record<string, [number | null, string][]> };
+  const cmp = document.getElementById("cmp")!;
+  const T: Table = JSON.parse(cmp.dataset.table ?? "{}");
+  const boxes = Array.from(cmp.querySelectorAll<HTMLSelectElement>("select[data-c]"));
+  const shownIn = (c: number) => boxes.find((b) => +b.dataset.c! === c)?.value
+    ?? cmp.querySelector<HTMLElement>(`th.col[data-c="${c}"]`)!.title.replace(/^Combined/, "Both");
+  const redraw = () => {
+    const nCols = cmp.querySelectorAll("tr.group:first-child th.col").length;
+    const names = Array.from({ length: nCols }, (_, c) => shownIn(c));
+    cmp.querySelectorAll<HTMLElement>("th.col").forEach((th) => { th.title = names[+th.dataset.c!].replace(/^Both/, "Combined"); });
+    T.better.forEach((better, k) => {
+      const raw = names.map((n) => T.values[n]?.[k]?.[0] ?? null);
+      const vals = raw.filter((x): x is number => x != null);
+      const best = better === "low" ? Math.min(...vals) : Math.max(...vals);
+      const worst = better === "low" ? Math.max(...vals) : Math.min(...vals);
+      const spread = Math.abs(worst - best) > T.worstGap * Math.abs(best);
+      cmp.querySelectorAll<HTMLElement>(`td[data-k="${k}"]`).forEach((td) => {
+        const c = +td.dataset.c!, x = raw[c];
+        td.textContent = T.values[names[c]]?.[k]?.[1] ?? "–";
+        td.classList.toggle("best", better !== null && x != null && x === best);
+        td.classList.toggle("worst", better !== null && x != null && spread && x === worst);
+      });
+    });
+  };
+  boxes.forEach((b) => b.addEventListener("change", redraw));
+  // Every model column as wide as the widest box; the boxes then fill their columns
+  cmp.style.setProperty("--col", `${Math.max(...boxes.map((b) => b.offsetWidth))}px`);
+  boxes.forEach((b) => { b.style.width = "100%"; });
 </script>
 
 <style>
@@ -208,32 +203,28 @@ const reguCurve = reguPts.length > 1
   .help-rows summary { cursor: pointer; font-weight: 600; color: #13294d; }
   .help-rows .help { margin-top: 8px; }
   .stamp { margin: 16px 0 0; font-size: 0.8rem; color: #999; }
-  .pill { display: inline-flex; border: 1px solid #13294d; border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
-  .pill button { font: inherit; font-size: 0.9em; font-weight: 600; padding: 4px 16px; border: 0;
-    background: #fff; color: #13294d; cursor: pointer; }
-  .pill button:hover { background: #eef1f6; }
-  .pill button[aria-pressed="true"] { background: #13294d; color: #fff; }
-  .lcurves { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
-  .lcurves h4 { margin: 0 0 6px; color: #13294d; }
-  .curve-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
-  .curve-head h4, .curve-head .pill { margin: 0; }
-  .scroll { overflow-x: auto; }
-  .cmp { border-collapse: collapse; font-size: 0.9em; }
+  .scroll { overflow-x: auto; margin-top: 20px; }  /* room under the page title; none between caption and table */
+  .cmp { border-collapse: collapse; font-size: 0.9em; }  /* left on the page, with its caption */
+  /* the caption: as wide as the table, above it */
+  .cmp caption { caption-side: top; text-align: left; font-size: 0.85rem; color: #555; line-height: 1.45; padding: 0; }
+  .cmp caption :global(strong) { color: #13294d; }
   .cmp th, .cmp td { padding: 5px 9px; border-bottom: 1px solid #eee; text-align: right; white-space: nowrap; }
-  /* every model column the same width (wide enough for the longest name) */
-  .cmp td, .cmp th.col { width: 110px; min-width: 110px; max-width: 110px; }
+  /* every model column the same width: that of the widest setting box (--col, set by the script) */
+  .cmp td, .cmp th.col { width: var(--col, auto); min-width: var(--col, 0); max-width: var(--col, none); }
   .cmp th { color: #13294d; }
   .cmp th a { color: inherit; }
   .cmp th.kpi { text-align: left; font-weight: 600; padding-left: 16px; }
   .cmp tr.group th { text-align: left; padding-top: 12px; border-bottom: 2px solid #13294d; }
   .cmp tr.group th.col { text-align: right; }
+  .cmp tr.group.top th { border-bottom: none; padding-top: 4px; padding-bottom: 2px; }  /* the names (right under the caption), the boxes under them */
+  .cmp tr.group.pick td, .cmp tr.group.pick th { border-bottom: 2px solid #13294d; padding-top: 2px; vertical-align: middle; }
   .cmp .best { font-weight: 700; color: #3a8f6b; }
+  /* the family each group is the job of */
+  .cmp td.own, :global(.own-key) { background: #eef1f6; }
   .cmp .worst, :global(.worst-key) { font-weight: 700; color: #c0392b; }
   :global(.best-key) { font-weight: 700; color: #3a8f6b; }
+  .cmp tr.pick td select { font: inherit; font-size: 0.8em; padding: 2px; border: 1px solid #ccc; border-radius: 4px; }
+  .cmp tr.pick .only { color: #bbb; }
   .cmp .dir { color: #888; margin-left: 2px; }
-  .lcurve :global(svg) { width: 100%; max-width: 760px; height: auto; display: block; }
-  .lcurve :global(.tick) { font-size: 12px; fill: #666; }
-  .lcurve :global(.axis) { font-size: 12px; fill: #333; }
-  .lcurve :global(.pt) { font-size: 12px; fill: #13294d; font-weight: 600; }
   .help td { padding: 3px 12px 3px 0; vertical-align: top; }
 </style>

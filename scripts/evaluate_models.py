@@ -194,11 +194,11 @@ def self_consistency(models: dict, deciles: list[float]) -> dict:
                              for b in born for m in (0, 1) for inc in deciles])
         H = mdl.hazards(rows).reshape(len(born), 2, len(deciles), -1).mean(axis=2)  # (born, sex, ages)
         h = H[b_i, m_i, np.minimum(a_i, H.shape[-1] - 1)]
-        exp_d = pd.Series(n_i * -np.log1p(-np.clip(h, 0, 1 - 1e-9))).groupby(pop["year"].to_numpy()).sum().reindex(years)
+        exp_d = pd.Series(n_i * -np.log1p(-np.clip(np.asarray(h, dtype=np.float64), 0, 1 - 1e-9))).groupby(pop["year"].to_numpy()).sum().reindex(years)
         # Projection after the last UNWPP year, with this network's own risks
         ages = np.arange(top + 1)
         risk = lambda y: np.clip(H[(y - ages - born[0])[None, :].repeat(2, 0), np.arange(2)[:, None],
-                                   np.minimum(ages, H.shape[-1] - 1)[None, :]], 0, 1 - 1e-9)  # (sex, age) in year y
+                                   np.minimum(ages, H.shape[-1] - 1)[None, :]].astype(np.float64), 0, 1 - 1e-9)  # (sex, age) in year y; float64 as above
         P = start.copy()
         for y in range(last + 1, int(years[-1]) + 1):
             q = risk(y - 1)
@@ -220,14 +220,17 @@ def un_resemblance(models: dict, train: pd.DataFrame) -> dict[str, dict]:
     us_all = wpp.load(years=validate_external.YEARS, iso3="USA", columns=["sex", "year", "age", "ex"])
     out = {}
     for name, mdl in models.items():
-        gaps = []
+        gaps, by_year = [], {}
         for year in validate_external.YEARS:
+            year_gaps = []
             for sex, male in validate_external.SEXES.items():
                 q = external.period_hazards(mdl, validate_external.population(train, male), year)
                 us = us_all[(us_all["year"] == year) & (us_all["sex"] == sex)].set_index("age")
-                gaps += [abs(external.remaining_life_expectancy(q, a) - float(us.loc[a, "ex"]))
-                         for a in validate_external.EX_AGES]
-        out[name] = {"mean_abs_gap_years": round(float(np.mean(gaps)), 3)}
+                year_gaps += [abs(external.remaining_life_expectancy(q, a) - float(us.loc[a, "ex"]))
+                              for a in validate_external.EX_AGES]
+            gaps += year_gaps
+            by_year[str(year)] = round(float(np.mean(year_gaps)), 3)  # Compare splits seen / not seen years
+        out[name] = {"mean_abs_gap_years": round(float(np.mean(gaps)), 3), "by_year": by_year}
         print(f"  {name}: remaining life expectancy off by {np.mean(gaps):.2f} y on average")
     return out
 
@@ -411,8 +414,9 @@ def main() -> None:
     print("== self-consistency (births x survival)")
     out["self_consistency"] = self_consistency(models, income_deciles(train))  # cheap: every network
     print("== resemblance to the UNWPP life tables")
-    un = un_resemblance(todo, train)
-    out["un"] = {n: (keep[n][2] if n in keep else un[n]) for n in models}
+    # also the kept networks whose result has no per-year gaps yet (older evaluations)
+    un = un_resemblance({n: m for n, m in models.items() if n not in keep or "by_year" not in keep[n][2]}, train)
+    out["un"] = {n: un.get(n) or keep[n][2] for n in models}
     print(f"(UN checks {time.perf_counter() - t0:.1f}s)")
     out["un_years"], out["un_ages"] = validate_external.YEARS, validate_external.EX_AGES
     by = read_columns("train", ["birth_decade"])["birth_decade"] * 10  # birth years with training data
